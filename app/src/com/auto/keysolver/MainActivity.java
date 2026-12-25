@@ -119,6 +119,12 @@ public class MainActivity extends Activity {
         root.addView(hwidBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        Button groupBtn = new Button(this);
+        groupBtn.setText("加群 977376529（重型钓鱼脚本）");
+        groupBtn.setOnClickListener(v -> openGroupLink());
+        root.addView(groupBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         logView = new TextView(this);
         logView.setTextSize(12);
         logView.setTextIsSelectable(true);
@@ -364,6 +370,18 @@ public class MainActivity extends Activity {
                 runOnUiThread(this::refreshStatus);
             }
         }, "solve").start();
+    }
+
+    /** 点击按键跳转到 QQ 群「重型钓鱼脚本」（群号 977376529） */
+    private void openGroupLink() {
+        String url = "https://qun.qq.com/universal-share/share?ac=1&authKey=BRaE%2Fj%2FX9bxUltKkjqsvu3R9jbEPd3vSoll5vUbRPx%2B1cDwkZUeO12zN3e9VdyhP&busi_data=eyJncm91cENvZGUiOiI5NzczNzY1MjkiLCJ0b2tlbiI6ImloazA1NktEdlU0eW1WVGU0OHRTR3ZlMjNhMzh5Q0FNTXFJb3Jsc3BnaVlHTVB4eXFBd0lJM3QyQXUxZi92WWYiLCJ1aW4iOiIzNTQ3MjUzMzEzIn0%3D&data=etJXNX_yendBYux5oheggy3ilhsZdaC4pRDgewHtCF81Qu5EdiH-Hfdt4_pVeiLHeHKCYiHHa2LQ5uQTpwOU5w&svctype=4&tempid=h5_group_info";
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            toast("无法打开链接：" + e.getMessage());
+        }
     }
 
     private void appendLog(String s) {
