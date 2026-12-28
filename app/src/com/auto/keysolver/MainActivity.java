@@ -58,7 +58,14 @@ public class MainActivity extends Activity {
     private LinearLayout adminListBox;
     private int adminPage = 1;
     static final boolean AUTHOR_BUILD = true;   // 作者版 = true；普通版 = false
-    private static final String ADMIN_TOKEN = "27ec4c41-d24f-4e0c-9305-d0397c991418";
+    private static final String ADMIN_TOKEN = "[ADMIN_TOKEN]";
+    private static final String WHITELIST_URL = "https://raw.githubusercontent.com/by10080/Key/main/whitelist.json";
+    private static final String GH_TOKEN = "[GH_TOKEN]";
+    private LinearLayout whiteListBox;
+    private LinearLayout blackListBox;
+    private static final String SMTP_HOST = "smtp.qq.com";
+    private static final String SMTP_USER = "";   // 发件 QQ 邮箱（需要你填）
+    private static final String SMTP_AUTH = "";   // QQ 邮箱 SMTP 授权码（需要你填）
     private FrameLayout jnkieHolder;
     private String jnkieLastUrl;
 
@@ -81,6 +88,9 @@ public class MainActivity extends Activity {
         rebuildJnkieList();
         refreshStatus();
         ensurePermissions();
+        if (!AUTHOR_BUILD && !getSharedPreferences("state", MODE_PRIVATE).getBoolean("logged_in", false)) {
+            showLoginDialog();
+        }
     }
 
     @Override
@@ -196,6 +206,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         c1.topMargin = dp(16);
         ov.addView(cardStatus, c1);
+        if (!AUTHOR_BUILD) cardStatus.setVisibility(View.GONE);
 
         LinearLayout stCol = new LinearLayout(this);
         stCol.setOrientation(LinearLayout.VERTICAL);
@@ -222,6 +233,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.topMargin = dp(12);
         ov.addView(row, rlp);
+        if (!AUTHOR_BUILD) row.setVisibility(View.GONE);
 
         LinearLayout cardA = new LinearLayout(this);
         cardA.setOrientation(LinearLayout.VERTICAL);
@@ -301,6 +313,18 @@ public class MainActivity extends Activity {
         });
         cfg.addView(expirySwitch);
 
+        cfg.addView(sectionHeader("白名单（普通版用）"));
+        final EditText ru = new EditText(this);
+        ru.setSingleLine(true);
+        ru.setHint("你的 Roblox 用户名，例如 ywytab");
+        ru.setText(getSharedPreferences("state", MODE_PRIVATE).getString("roblox_user", ""));
+        cfg.addView(ru);
+        addAction(cfg, "保存 Roblox 用户名", 0xFFF1EDFF, 0xFF4B3FA8, v -> {
+            getSharedPreferences("state", MODE_PRIVATE).edit()
+                    .putString("roblox_user", ru.getText().toString().trim()).apply();
+            toast("已保存");
+        });
+
         cfg.addView(sectionHeader("操作"));
         addAction(cfg, "立即续期", 0xFF4B3FA8, 0xFFFFFFFF, v -> startSolve());
         addAction(cfg, "手动设置 HWID", 0xFFF1EDFF, 0xFF4B3FA8, v -> showManualHwidDialog());
@@ -354,6 +378,44 @@ public class MainActivity extends Activity {
         adminListBox.setOrientation(LinearLayout.VERTICAL);
         adm.addView(adminListBox);
 
+        TextView wlTitle = label("白名单用户（只有名单里的人能获取卡密/用脚本）", 14, 0xFF5B5B66);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wlp.topMargin = dp(18);
+        adm.addView(wlTitle, wlp);
+        LinearLayout wlRow = new LinearLayout(this);
+        wlRow.setOrientation(LinearLayout.HORIZONTAL);
+        adm.addView(wlRow);
+        final EditText wlInput = new EditText(this);
+        wlInput.setSingleLine(true);
+        wlInput.setHint("Roblox 用户名，如 ywytab");
+        wlRow.addView(wlInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button wlAddBtn = cardButton("添加", 0xFF4B3FA8, 0xFFFFFFFF);
+        wlAddBtn.setOnClickListener(v -> addWhitelist(wlInput.getText().toString().trim()));
+        wlRow.addView(wlAddBtn);
+        whiteListBox = new LinearLayout(this);
+        whiteListBox.setOrientation(LinearLayout.VERTICAL);
+        adm.addView(whiteListBox);
+
+        TextView blTitle = label("黑名单邮箱（被拉黑的 QQ 邮箱无法登录）", 14, 0xFF5B5B66);
+        LinearLayout.LayoutParams blpm = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blpm.topMargin = dp(18);
+        adm.addView(blTitle, blpm);
+        LinearLayout blRow = new LinearLayout(this);
+        blRow.setOrientation(LinearLayout.HORIZONTAL);
+        adm.addView(blRow);
+        final EditText blInput = new EditText(this);
+        blInput.setSingleLine(true);
+        blInput.setHint("QQ 邮箱，例如 12345@qq.com");
+        blRow.addView(blInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button blAddBtn = cardButton("拉黑", 0xFFFFEDEA, 0xFFB3261E);
+        blAddBtn.setOnClickListener(v -> addBlacklist(blInput.getText().toString().trim()));
+        blRow.addView(blAddBtn);
+        blackListBox = new LinearLayout(this);
+        blackListBox.setOrientation(LinearLayout.VERTICAL);
+        adm.addView(blackListBox);
+
         // ===================== 底部导航 =====================
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
@@ -382,7 +444,7 @@ public class MainActivity extends Activity {
         navAdmin.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (AUTHOR_BUILD) {
             nav.addView(navAdmin);
-            navAdmin.setOnClickListener(v -> { showPanel(2); loadAdminKeys(adminPage); });
+            navAdmin.setOnClickListener(v -> { showPanel(2); loadAdminKeys(adminPage); loadWhitelist(); });
         }
 
         jnkieHolder = new FrameLayout(this);
@@ -583,7 +645,469 @@ public class MainActivity extends Activity {
             Button del = cardButton("删除", 0xFFFFEDEA, 0xFFB3261E);
             del.setOnClickListener(v -> deleteAdminKey(kid, kv));
             btnRow.addView(del);
+
+            LinearLayout actRow = new LinearLayout(this);
+            actRow.setOrientation(LinearLayout.HORIZONTAL);
+            card.addView(actRow);
+            Button banBtn = cardButton(invalid ? "启用" : "禁用", 0xFFF1EDFF, 0xFF4B3FA8);
+            banBtn.setOnClickListener(v -> toggleInvalid(kid, !invalid));
+            actRow.addView(banBtn);
+            Button renewBtn = cardButton("续费", 0xFFF1EDFF, 0xFF4B3FA8);
+            renewBtn.setOnClickListener(v -> showRenewDialog(kid, k));
+            actRow.addView(renewBtn);
+            Button resetBtn = cardButton("重置HWID", 0xFFF1EDFF, 0xFF4B3FA8);
+            resetBtn.setOnClickListener(v -> resetKeyHwid(kid));
+            actRow.addView(resetBtn);
+            Button editBtn = cardButton("编辑", 0xFFF1EDFF, 0xFF4B3FA8);
+            editBtn.setOnClickListener(v -> showEditKeyDialog(kid, k));
+            actRow.addView(editBtn);
         }
+    }
+
+    private static String isoUtc(long t) {
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return f.format(new java.util.Date(t));
+    }
+
+    private void adminPatchKey(final long id, final String jsonBody, final String okMsg) {
+        new Thread(() -> {
+            try {
+                adminHttp("PUT", "https://api.jnkie.com/api/v2/keys/" + id, jsonBody);
+                runOnUiThread(() -> { toast(okMsg); loadAdminKeys(adminPage); });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("失败：" + e.getMessage()));
+            }
+        }, "admin-patch").start();
+    }
+
+    private void toggleInvalid(final long id, final boolean toInvalid) {
+        adminPatchKey(id, "{\"is_invalidated\":" + toInvalid + "}",
+                toInvalid ? "已禁用该卡密" : "已启用该卡密");
+    }
+
+    private void resetKeyHwid(final long id) {
+        new Thread(() -> {
+            try {
+                adminHttp("POST", "https://api.jnkie.com/api/v2/keys/" + id + "/reset-hwid", "{}");
+                runOnUiThread(() -> { toast("已重置该卡密的 HWID"); loadAdminKeys(adminPage); });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("重置失败：" + e.getMessage()));
+            }
+        }, "admin-resethw").start();
+    }
+
+    private void showRenewDialog(final long id, final org.json.JSONObject k) {
+        final long expT0 = parseIso(js(k, "expires_at"));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        box.addView(label("当前到期：" + (expT0 > 0 ? isoUtc(expT0) : "未使用（首次使用后计时）"), 12, 0xFF7A7488));
+        box.addView(label("续费时长", 12, 0xFF7A7488));
+        LinearLayout q = new LinearLayout(this);
+        q.setOrientation(LinearLayout.HORIZONTAL);
+        final int[] addMin = {60, 1440, 7 * 1440, 30 * 1440, 90 * 1440};
+        final String[] names = {"+1小时", "+1天", "+7天", "+30天", "+90天"};
+        final int[] sel = {1440};
+        for (int i = 0; i < names.length; i++) {
+            final int j = i;
+            TextView t = quickChip(names[i]);
+            t.setOnClickListener(v -> sel[0] = addMin[j]);
+            q.addView(t);
+        }
+        box.addView(q);
+        new AlertDialog.Builder(this)
+                .setTitle("续费卡密")
+                .setView(box)
+                .setPositiveButton("续费", (d, w) -> {
+                    long base = Math.max(expT0, System.currentTimeMillis());
+                    long newExp = base + sel[0] * 60000L;
+                    adminPatchKey(id, "{\"expires_at\":\"" + isoUtc(newExp) + "\"}", "已续费至 " + isoUtc(newExp));
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showEditKeyDialog(final long id, final org.json.JSONObject k) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        final EditText name = new EditText(this);
+        name.setHint("名称/备注");
+        name.setText(js(k, "key_name"));
+        box.addView(name);
+        final android.widget.Switch prem = new android.widget.Switch(this);
+        prem.setText("高级密钥");
+        prem.setChecked(k.optBoolean("is_premium", false));
+        box.addView(prem);
+        new AlertDialog.Builder(this)
+                .setTitle("编辑卡密")
+                .setView(box)
+                .setPositiveButton("保存", (d, w) -> {
+                    String nm = name.getText().toString().replace("\\", "\\\\").replace("\"", "\\\"");
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("{\"key_name\":\"").append(nm).append("\"");
+                    sb.append(",\"is_premium\":").append(prem.isChecked()).append("}");
+                    adminPatchKey(id, sb.toString(), "已保存");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------
+    // 白名单（存 GitHub 仓库 whitelist.json，普通版读同一文件做校验）
+    // ------------------------------------------------------------------
+
+    private String httpGetPlain(String url) throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(20000);
+        int code = c.getResponseCode();
+        java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        if (in != null) while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+        if (in != null) in.close();
+        String s = new String(bo.toByteArray(), "UTF-8");
+        if (code >= 400) throw new Exception("HTTP " + code);
+        return s;
+    }
+
+    private org.json.JSONArray loadWhitelistNow() {
+        try {
+            String out = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
+            org.json.JSONArray a = new org.json.JSONObject(out).optJSONArray("users");
+            return a == null ? new org.json.JSONArray() : a;
+        } catch (Exception e) {
+            return new org.json.JSONArray();
+        }
+    }
+
+    private void saveWhitelist(org.json.JSONArray users) throws Exception {
+        org.json.JSONObject body = new org.json.JSONObject();
+        org.json.JSONArray bl = new org.json.JSONArray();
+        try {
+            String cur0 = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
+            org.json.JSONArray b0 = new org.json.JSONObject(cur0).optJSONArray("blacklist");
+            if (b0 != null) bl = b0;
+        } catch (Exception ignore) {}
+        body.put("users", users);
+        body.put("blacklist", bl);
+        String content = android.util.Base64.encodeToString(
+                body.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
+        String sha = null;
+        try {
+            String cur = adminHttp("GET", "https://api.github.com/repos/by10080/Key/contents/whitelist.json", null);
+            sha = new org.json.JSONObject(cur).optString("sha", null);
+        } catch (Exception ignore) {}
+        org.json.JSONObject put = new org.json.JSONObject();
+        put.put("message", "更新白名单");
+        put.put("content", content);
+        put.put("branch", "main");
+        if (sha != null && !sha.isEmpty()) put.put("sha", sha);
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                new java.net.URL("https://api.github.com/repos/by10080/Key/contents/whitelist.json").openConnection();
+        c.setRequestMethod("PUT");
+        c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
+        c.setRequestProperty("Accept", "application/vnd.github+json");
+        c.setRequestProperty("Content-Type", "application/json");
+        c.setDoOutput(true);
+        c.getOutputStream().write(put.toString().getBytes("UTF-8"));
+        int code = c.getResponseCode();
+        if (code >= 400) throw new Exception("GitHub HTTP " + code);
+    }
+
+    private void loadWhitelist() {
+        new Thread(() -> {
+            final org.json.JSONArray a = loadWhitelistNow();
+            runOnUiThread(() -> renderWhitelist(a));
+            try {
+                String out = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
+                final org.json.JSONArray bl = new org.json.JSONObject(out).optJSONArray("blacklist");
+                runOnUiThread(() -> renderBlacklist(bl == null ? new org.json.JSONArray() : bl));
+            } catch (Exception e) {
+                runOnUiThread(() -> renderBlacklist(new org.json.JSONArray()));
+            }
+        }, "wl-load").start();
+    }
+
+    private void renderBlacklist(org.json.JSONArray list) {
+        if (blackListBox == null) return;
+        blackListBox.removeAllViews();
+        if (list == null || list.length() == 0) {
+            blackListBox.addView(label("（黑名单为空）", 12, 0xFF8A8496));
+            return;
+        }
+        for (int i = 0; i < list.length(); i++) {
+            final org.json.JSONArray cur = list;
+            final String em = list.optString(i, "");
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            blackListBox.addView(row);
+            TextView t = label("🚫 " + em, 13, 0xFFB3261E);
+            t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(t);
+            Button del = cardButton("移出", 0xFFF1EDFF, 0xFF4B3FA8);
+            final int idx = i;
+            del.setOnClickListener(v -> removeBlacklist(idx, cur));
+            row.addView(del);
+        }
+    }
+
+    private void addBlacklist(final String email) {
+        if (email == null || email.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                org.json.JSONArray bl = new org.json.JSONArray();
+                try {
+                    String cur = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
+                    org.json.JSONArray b = new org.json.JSONObject(cur).optJSONArray("blacklist");
+                    if (b != null) bl = b;
+                } catch (Exception ignore) {}
+                for (int i = 0; i < bl.length(); i++)
+                    if (bl.optString(i, "").equalsIgnoreCase(email)) { runOnUiThread(() -> toast("已在黑名单")); return; }
+                bl.put(email);
+                saveBlacklist(bl);
+                final org.json.JSONArray blFinal = bl;
+                runOnUiThread(() -> { toast("已拉黑：" + email); renderBlacklist(blFinal); });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("拉黑失败：" + e.getMessage()));
+            }
+        }, "bl-add").start();
+    }
+
+    private void removeBlacklist(final int idx, final org.json.JSONArray cur) {
+        new Thread(() -> {
+            try {
+                org.json.JSONArray bl = new org.json.JSONArray();
+                for (int i = 0; i < cur.length(); i++) if (i != idx) bl.put(cur.optString(i, ""));
+                saveBlacklist(bl);
+                runOnUiThread(() -> { toast("已移出黑名单"); renderBlacklist(bl); });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("失败：" + e.getMessage()));
+            }
+        }, "bl-del").start();
+    }
+
+    private void saveBlacklist(org.json.JSONArray bl) throws Exception {
+        org.json.JSONArray users = loadWhitelistNow();
+        org.json.JSONObject body = new org.json.JSONObject();
+        body.put("users", users);
+        body.put("blacklist", bl);
+        String content = android.util.Base64.encodeToString(
+                body.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
+        String sha = null;
+        try {
+            String cur = adminHttp("GET", "https://api.github.com/repos/by10080/Key/contents/whitelist.json", null);
+            sha = new org.json.JSONObject(cur).optString("sha", null);
+        } catch (Exception ignore) {}
+        org.json.JSONObject put = new org.json.JSONObject();
+        put.put("message", "更新黑名单");
+        put.put("content", content);
+        put.put("branch", "main");
+        if (sha != null && !sha.isEmpty()) put.put("sha", sha);
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                new java.net.URL("https://api.github.com/repos/by10080/Key/contents/whitelist.json").openConnection();
+        c.setRequestMethod("PUT");
+        c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
+        c.setRequestProperty("Accept", "application/vnd.github+json");
+        c.setRequestProperty("Content-Type", "application/json");
+        c.setDoOutput(true);
+        c.getOutputStream().write(put.toString().getBytes("UTF-8"));
+        int code = c.getResponseCode();
+        if (code >= 400) throw new Exception("GitHub HTTP " + code);
+    }
+
+    // ------------------------- QQ 邮箱 SMTP 发验证码 -------------------------
+
+    private static void smtpWrite(java.io.Writer out, String s) throws Exception {
+        out.write(s + "\r\n");
+        out.flush();
+    }
+
+    private static String smtpRead(java.io.BufferedReader in) throws Exception {
+        String line;
+        StringBuilder sb = new StringBuilder();
+        while ((line = in.readLine()) != null) {
+            sb.append(line).append('\n');
+            if (line.length() >= 4 && line.charAt(3) == ' ') break;
+        }
+        return sb.toString();
+    }
+
+    private static boolean smtpSendMail(String to, String subject, String body) {
+        if (SMTP_USER.isEmpty() || SMTP_AUTH.isEmpty()) return false;
+        java.net.Socket s = null;
+        try {
+            javax.net.ssl.SSLSocketFactory sf = (javax.net.ssl.SSLSocketFactory)
+                    javax.net.ssl.SSLSocketFactory.getDefault();
+            s = sf.createSocket(SMTP_HOST, 465);
+            s.setSoTimeout(20000);
+            java.io.BufferedReader in = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(s.getInputStream(), "UTF-8"));
+            java.io.Writer out = new java.io.OutputStreamWriter(s.getOutputStream(), "UTF-8");
+            smtpRead(in);
+            smtpWrite(out, "EHLO localhost");
+            smtpRead(in);
+            smtpWrite(out, "AUTH LOGIN");
+            smtpRead(in);
+            smtpWrite(out, android.util.Base64.encodeToString(SMTP_USER.getBytes("UTF-8"), android.util.Base64.NO_WRAP));
+            smtpRead(in);
+            smtpWrite(out, android.util.Base64.encodeToString(SMTP_AUTH.getBytes("UTF-8"), android.util.Base64.NO_WRAP));
+            String r = smtpRead(in);
+            if (!r.startsWith("235")) { s.close(); return false; }
+            smtpWrite(out, "MAIL FROM:<" + SMTP_USER + ">");
+            smtpRead(in);
+            smtpWrite(out, "RCPT TO:<" + to + ">");
+            smtpRead(in);
+            smtpWrite(out, "DATA");
+            smtpRead(in);
+            out.write("From: " + SMTP_USER + "\r\nTo: " + to + "\r\nSubject: " + subject
+                    + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n"
+                    + body + "\r\n.\r\n");
+            out.flush();
+            r = smtpRead(in);
+            smtpWrite(out, "QUIT");
+            s.close();
+            return r.startsWith("250");
+        } catch (Exception e) {
+            try { if (s != null) s.close(); } catch (Exception ignore) {}
+            return false;
+        }
+    }
+
+    private boolean emailBlacklisted(String email) {
+        try {
+            String out = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
+            org.json.JSONArray bl = new org.json.JSONObject(out).optJSONArray("blacklist");
+            if (bl != null) for (int i = 0; i < bl.length(); i++)
+                if (bl.optString(i, "").equalsIgnoreCase(email)) return true;
+        } catch (Exception ignore) {}
+        return false;
+    }
+
+    private void showLoginDialog() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        final EditText email = new EditText(this);
+        email.setSingleLine(true);
+        email.setHint("QQ 邮箱，例如 12345@qq.com");
+        box.addView(email);
+        final EditText code = new EditText(this);
+        code.setSingleLine(true);
+        code.setHint("邮件里的 6 位验证码");
+        code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        box.addView(code);
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("登录（邮箱验证码）")
+                .setView(box)
+                .setPositiveButton("发送验证码", null)
+                .setNegativeButton("登录", null)
+                .setCancelable(false)
+                .create();
+        dlg.show();
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            final String em = email.getText().toString().trim();
+            if (!em.contains("@")) { toast("请输入正确的邮箱"); return; }
+            new Thread(() -> {
+                if (SMTP_USER.isEmpty() || SMTP_AUTH.isEmpty()) {
+                    runOnUiThread(() -> toast("发件邮箱未配置（需要在作者版填写 SMTP）"));
+                    return;
+                }
+                if (emailBlacklisted(em)) {
+                    runOnUiThread(() -> toast("该邮箱已被拉黑，无法登录"));
+                    return;
+                }
+                String c = String.valueOf(100000 + new java.util.Random().nextInt(900000));
+                boolean ok = smtpSendMail(em, "小白忍者自动续卡 登录验证码", "你的登录验证码是：" + c + "（5 分钟内有效）");
+                if (ok) {
+                    getSharedPreferences("state", MODE_PRIVATE).edit()
+                            .putString("login_email", em)
+                            .putString("login_code", c)
+                            .putLong("login_code_time", System.currentTimeMillis())
+                            .apply();
+                    runOnUiThread(() -> toast("验证码已发送"));
+                } else {
+                    runOnUiThread(() -> toast("发送失败，请检查 SMTP 配置"));
+                }
+            }, "mail").start();
+        });
+        dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
+            android.content.SharedPreferences p = getSharedPreferences("state", MODE_PRIVATE);
+            String em = email.getText().toString().trim();
+            String c = code.getText().toString().trim();
+            long t = p.getLong("login_code_time", 0);
+            if (!em.equalsIgnoreCase(p.getString("login_email", ""))) { toast("邮箱不匹配"); return; }
+            if (System.currentTimeMillis() - t > 300000) { toast("验证码已过期，请重新发送"); return; }
+            if (!c.equals(p.getString("login_code", ""))) { toast("验证码错误"); return; }
+            new Thread(() -> {
+                boolean blocked = emailBlacklisted(em);
+                runOnUiThread(() -> {
+                    if (blocked) { toast("该邮箱已被拉黑，无法登录"); return; }
+                    p.edit().putString("login_email", em).putBoolean("logged_in", true).apply();
+                    toast("登录成功");
+                    dlg.dismiss();
+                });
+            }, "mail-verify").start();
+        });
+    }
+
+    private void renderWhitelist(org.json.JSONArray users) {
+        if (whiteListBox == null) return;
+        whiteListBox.removeAllViews();
+        if (users == null || users.length() == 0) {
+            whiteListBox.addView(label("（白名单为空）", 12, 0xFF8A8496));
+            return;
+        }
+        for (int i = 0; i < users.length(); i++) {
+            final int idx = i;
+            final String name = users.optString(i, "");
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            whiteListBox.addView(row);
+            TextView t = label("● " + name, 13, 0xFF2E7D32);
+            t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(t);
+            Button del = cardButton("删除", 0xFFFFEDEA, 0xFFB3261E);
+            del.setOnClickListener(v -> removeWhitelist(idx, users));
+            row.addView(del);
+        }
+    }
+
+    private void addWhitelist(final String name) {
+        if (name == null || name.isEmpty()) return;
+        final String n = name.startsWith("@") ? name.substring(1) : name;
+        new Thread(() -> {
+            try {
+                org.json.JSONArray users = loadWhitelistNow();
+                for (int i = 0; i < users.length(); i++) {
+                    if (users.optString(i, "").equalsIgnoreCase(n)) {
+                        runOnUiThread(() -> toast("已在白名单"));
+                        return;
+                    }
+                }
+                users.put(n);
+                saveWhitelist(users);
+                runOnUiThread(() -> { toast("已添加白名单：" + n); renderWhitelist(users); });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("添加失败：" + e.getMessage()));
+            }
+        }, "wl-add").start();
+    }
+
+    private void removeWhitelist(final int idx, final org.json.JSONArray cur) {
+        new Thread(() -> {
+            try {
+                org.json.JSONArray users = new org.json.JSONArray();
+                for (int i = 0; i < cur.length(); i++) if (i != idx) users.put(cur.optString(i, ""));
+                saveWhitelist(users);
+                runOnUiThread(() -> { toast("已删除"); renderWhitelist(users); });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("删除失败：" + e.getMessage()));
+            }
+        }, "wl-del").start();
     }
 
     private void adminSearchKeys(final String q) {
@@ -637,18 +1161,46 @@ public class MainActivity extends Activity {
         }, "admin-search").start();
     }
 
+    private TextView quickChip(String t) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextSize(12);
+        v.setTextColor(0xFF4B3FA8);
+        v.setPadding(dp(10), dp(6), dp(10), dp(6));
+        v.setBackground(bg(0xFFF1EDFF, 12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(6);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
     private void showCreateKeyDialog() {
+        ScrollView sv = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        sv.addView(box);
 
-        box.addView(label("服务：重型钓鱼 #82247  ·  provider 21887", 12, 0xFF7A7488));
+        box.addView(label("服务", 12, 0xFF7A7488));
+        box.addView(label("重型钓鱼  #82247", 15, 0xFF141318));
 
+        box.addView(label("数量（1 到 100）", 12, 0xFF7A7488));
         final EditText cnt = new EditText(this);
-        cnt.setHint("数量 1-100");
+        cnt.setHint("1");
         cnt.setText("1");
+        cnt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         box.addView(cnt);
+        LinearLayout q1 = new LinearLayout(this);
+        q1.setOrientation(LinearLayout.HORIZONTAL);
+        for (final String n : new String[]{"1", "10", "50", "100"}) {
+            TextView t = quickChip(n);
+            t.setOnClickListener(v -> cnt.setText(n));
+            q1.addView(t);
+        }
+        box.addView(q1);
 
+        box.addView(label("期限", 12, 0xFF7A7488));
         final android.widget.Switch never = new android.widget.Switch(this);
         never.setText("永不过期");
         box.addView(never);
@@ -656,15 +1208,44 @@ public class MainActivity extends Activity {
         final EditText days = new EditText(this); days.setHint("天"); days.setText("0");
         final EditText hours = new EditText(this); hours.setHint("小时"); hours.setText("1");
         final EditText mins = new EditText(this); mins.setHint("分钟"); mins.setText("0");
-        box.addView(days); box.addView(hours); box.addView(mins);
+        days.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        hours.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        mins.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
 
-        final EditText name = new EditText(this); name.setHint("名称/备注（可选）"); box.addView(name);
+        LinearLayout q2 = new LinearLayout(this);
+        q2.setOrientation(LinearLayout.HORIZONTAL);
+        String[] quicks = {"1小时", "1天", "7天", "30天", "90天"};
+        final int[] qd = {0, 1, 7, 30, 90};
+        final int[] qh = {1, 0, 0, 0, 0};
+        for (int i = 0; i < quicks.length; i++) {
+            final int d = qd[i], h = qh[i];
+            TextView t = quickChip(quicks[i]);
+            t.setOnClickListener(v -> { days.setText(String.valueOf(d)); hours.setText(String.valueOf(h)); mins.setText("0"); });
+            q2.addView(t);
+        }
+        box.addView(q2);
 
-        final android.widget.Switch prem = new android.widget.Switch(this); prem.setText("高级密钥"); box.addView(prem);
+        LinearLayout timeRow = new LinearLayout(this);
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+        timeRow.addView(days, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        timeRow.addView(hours, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        timeRow.addView(mins, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(timeRow);
+        box.addView(label("天 / 小时 / 分钟", 11, 0xFF8A8496));
+
+        box.addView(label("名称和文件夹（可选）", 12, 0xFF7A7488));
+        final EditText name = new EditText(this);
+        name.setHint("名称 / 备注");
+        box.addView(name);
+
+        final android.widget.Switch prem = new android.widget.Switch(this);
+        prem.setText("高级密钥");
+        box.addView(prem);
+        box.addView(label("如果密钥涵盖了高级服务，才能开启。不会升级你的 JNKIE 账户。", 11, 0xFF8A8496));
 
         new AlertDialog.Builder(this)
-                .setTitle("创建卡密")
-                .setView(box)
+                .setTitle("创建密钥")
+                .setView(sv)
                 .setPositiveButton("创建", (d, w) -> {
                     int amount = parseIntSafe(cnt.getText().toString(), 1);
                     if (amount < 1) amount = 1;
@@ -1154,6 +1735,28 @@ public class MainActivity extends Activity {
     }
 
     private void openJnkieDialog() {
+        if (AUTHOR_BUILD) { startJnkieFlow(); return; }
+        final String u = getSharedPreferences("state", MODE_PRIVATE).getString("roblox_user", "");
+        if (u == null || u.trim().isEmpty()) {
+            toast("请先在「配置」填你的 Roblox 用户名");
+            return;
+        }
+        toast("正在校验白名单…");
+        new Thread(() -> {
+            boolean ok = false;
+            org.json.JSONArray a = loadWhitelistNow();
+            for (int i = 0; i < a.length(); i++) {
+                if (a.optString(i, "").equalsIgnoreCase(u.trim())) { ok = true; break; }
+            }
+            final boolean f = ok;
+            runOnUiThread(() -> {
+                if (f) startJnkieFlow();
+                else toast("你的用户名不在白名单，无法获取卡密");
+            });
+        }, "wl-check").start();
+    }
+
+    private void startJnkieFlow() {
         if (jnkieHolder == null) return;
         jnkieHolder.removeAllViews();
         WebView wv = new WebView(this);
