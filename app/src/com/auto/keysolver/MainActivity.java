@@ -2671,6 +2671,12 @@ public class MainActivity extends Activity {
         wv.getSettings().setJavaScriptEnabled(true);
         wv.getSettings().setDomStorageEnabled(true);
         wv.getSettings().setDatabaseEnabled(true);
+        wv.getSettings().setUserAgentString("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+        try {
+            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            cm.setAcceptThirdPartyCookies(wv, true);
+        } catch (Exception ignore) {}
         wv.addJavascriptInterface(new JnkieBridge(), "AndroidJnkie");
         wv.setWebChromeClient(new android.webkit.WebChromeClient() {
             @Override
@@ -2717,7 +2723,20 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onReceivedError(WebView view, android.webkit.WebResourceRequest req,
+                                        android.webkit.WebResourceError err) {
+                try { appendLog("[jnkie] 加载错误：" + req.getUrl() + " → " + err.getErrorCode() + " " + err.getDescription()); } catch (Exception ignore) {}
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, android.webkit.WebResourceRequest req,
+                                           android.webkit.WebResourceResponse resp) {
+                try { appendLog("[jnkie] HTTP " + resp.getStatusCode() + " " + req.getUrl()); } catch (Exception ignore) {}
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
+                appendLog("[jnkie] onPageFinished " + url);
                 view.evaluateJavascript(JNKIE_JS, null);
             }
         });
@@ -2738,10 +2757,11 @@ public class MainActivity extends Activity {
                         return;
                     }
                     w.evaluateJavascript(JNKIE_JS, null);
-                    if (tick++ % 4 == 0) {
-                        w.evaluateJavascript("(function(){return location.href})()",
+                    if (tick % 4 == 0) {
+                        w.evaluateJavascript("(function(){var b=document.querySelectorAll('button');var a=[];for(var i=0;i<b.length&&i<8;i++)a.push((b[i].textContent||'').trim().slice(0,20));return location.href+' | '+document.title+' | btns='+b.length+' ['+a.join('/')+']';})()",
                                 value -> appendLog("[jnkie state] " + value));
                     }
+                    tick++;
                 } catch (Exception ignore) {}
                 try { jnkieHolder.postDelayed(this, 1500); } catch (Exception ignore) {}
             }
