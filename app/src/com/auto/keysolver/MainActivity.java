@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private static final String GH_TOKEN = "[GH_TOKEN]";
     private LinearLayout whiteListBox;
     private LinearLayout blackListBox;
+    private LinearLayout wlViewBox;
     private static final String SMTP_HOST = "smtp.qq.com";
     private static final String SMTP_USER = "[SMTP_USER]";   // 发件 QQ 邮箱（需要你填）
     private static final String SMTP_AUTH = "[SMTP_AUTH]";   // QQ 邮箱 SMTP 授权码（需要你填）
@@ -88,8 +89,11 @@ public class MainActivity extends Activity {
         rebuildJnkieList();
         refreshStatus();
         ensurePermissions();
-        if (!AUTHOR_BUILD && !getSharedPreferences("state", MODE_PRIVATE).getBoolean("logged_in", false)) {
-            showLoginDialog();
+        if (!AUTHOR_BUILD) {
+            loadWhitelistReadonly();
+            if (!getSharedPreferences("state", MODE_PRIVATE).getBoolean("logged_in", false)) {
+                showLoginDialog();
+            }
         }
     }
 
@@ -274,6 +278,13 @@ public class MainActivity extends Activity {
         jnkieListBox.setOrientation(LinearLayout.VERTICAL);
         ov.addView(jnkieListBox);
 
+        if (!AUTHOR_BUILD) {
+            ov.addView(sectionHeader("白名单（只读）"));
+            wlViewBox = new LinearLayout(this);
+            wlViewBox.setOrientation(LinearLayout.VERTICAL);
+            ov.addView(wlViewBox);
+        }
+
         // ---- 日志（界面不显示，仅写入 logcat 便于排查）----
         logView = label("", 11, 0xFF77737F);
 
@@ -313,18 +324,6 @@ public class MainActivity extends Activity {
         });
         cfg.addView(expirySwitch);
 
-        cfg.addView(sectionHeader("白名单（普通版用）"));
-        final EditText ru = new EditText(this);
-        ru.setSingleLine(true);
-        ru.setHint("你的 Roblox 用户名，例如 ywytab");
-        ru.setText(getSharedPreferences("state", MODE_PRIVATE).getString("roblox_user", ""));
-        cfg.addView(ru);
-        addAction(cfg, "保存 Roblox 用户名", 0xFFF1EDFF, 0xFF4B3FA8, v -> {
-            getSharedPreferences("state", MODE_PRIVATE).edit()
-                    .putString("roblox_user", ru.getText().toString().trim()).apply();
-            toast("已保存");
-        });
-
         cfg.addView(sectionHeader("操作"));
         addAction(cfg, "立即续期", 0xFF4B3FA8, 0xFFFFFFFF, v -> startSolve());
         addAction(cfg, "手动设置 HWID", 0xFFF1EDFF, 0xFF4B3FA8, v -> showManualHwidDialog());
@@ -355,7 +354,7 @@ public class MainActivity extends Activity {
         adm.addView(wlRow);
         final EditText wlInput = new EditText(this);
         wlInput.setSingleLine(true);
-        wlInput.setHint("Roblox 用户名，如 ywytab");
+        wlInput.setHint("Roblox 用户名 或 QQ 邮箱");
         wlRow.addView(wlInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button wlAddBtn = cardButton("添加", 0xFF4B3FA8, 0xFFFFFFFF);
         wlAddBtn.setOnClickListener(v -> addWhitelist(wlInput.getText().toString().trim()));
@@ -1775,9 +1774,9 @@ public class MainActivity extends Activity {
 
     private void openJnkieDialog() {
         if (AUTHOR_BUILD) { startJnkieFlow(); return; }
-        final String u = getSharedPreferences("state", MODE_PRIVATE).getString("roblox_user", "");
-        if (u == null || u.trim().isEmpty()) {
-            toast("请先在「配置」填你的 Roblox 用户名");
+        final String em = getSharedPreferences("state", MODE_PRIVATE).getString("login_email", "");
+        if (em == null || em.trim().isEmpty()) {
+            toast("请先登录");
             return;
         }
         toast("正在校验白名单…");
@@ -1785,14 +1784,35 @@ public class MainActivity extends Activity {
             boolean ok = false;
             org.json.JSONArray a = loadWhitelistNow();
             for (int i = 0; i < a.length(); i++) {
-                if (a.optString(i, "").equalsIgnoreCase(u.trim())) { ok = true; break; }
+                if (a.optString(i, "").equalsIgnoreCase(em.trim())) { ok = true; break; }
             }
             final boolean f = ok;
             runOnUiThread(() -> {
                 if (f) startJnkieFlow();
-                else toast("你的用户名不在白名单，无法获取卡密");
+                else toast("你的邮箱不在白名单，无法获取卡密");
             });
         }, "wl-check").start();
+    }
+
+    /** 普通版：只读展示白名单（用户名 / 邮箱），不可编辑 */
+    private void loadWhitelistReadonly() {
+        if (wlViewBox == null) return;
+        new Thread(() -> {
+            final org.json.JSONArray a = loadWhitelistNow();
+            runOnUiThread(() -> {
+                wlViewBox.removeAllViews();
+                if (a == null || a.length() == 0) {
+                    wlViewBox.addView(label("（白名单为空）", 12, 0xFF8A8496));
+                    return;
+                }
+                for (int i = 0; i < a.length(); i++) {
+                    String n = a.optString(i, "");
+                    if (n.isEmpty()) continue;
+                    boolean isMail = n.contains("@");
+                    wlViewBox.addView(label((isMail ? "✉ " : "👤 ") + n, 13, 0xFF2E7D32));
+                }
+            });
+        }, "wl-view").start();
     }
 
     private void startJnkieFlow() {
