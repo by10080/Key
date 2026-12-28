@@ -64,8 +64,8 @@ public class MainActivity extends Activity {
     private LinearLayout whiteListBox;
     private LinearLayout blackListBox;
     private static final String SMTP_HOST = "smtp.qq.com";
-    private static final String SMTP_USER = "";   // 发件 QQ 邮箱（需要你填）
-    private static final String SMTP_AUTH = "";   // QQ 邮箱 SMTP 授权码（需要你填）
+    private static final String SMTP_USER = "[SMTP_USER]";   // 发件 QQ 邮箱（需要你填）
+    private static final String SMTP_AUTH = "[SMTP_AUTH]";   // QQ 邮箱 SMTP 授权码（需要你填）
     private FrameLayout jnkieHolder;
     private String jnkieLastUrl;
 
