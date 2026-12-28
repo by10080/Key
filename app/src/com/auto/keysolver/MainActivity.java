@@ -53,6 +53,8 @@ public class MainActivity extends Activity {
     private ScrollView configScroll;
     private TextView navOverview;
     private TextView navConfig;
+    private FrameLayout jnkieHolder;
+    private String jnkieLastUrl;
 
     private TextView tvStatusTitle;
     private TextView tvStatusSub;
@@ -223,7 +225,9 @@ public class MainActivity extends Activity {
         alp.rightMargin = dp(6);
         row.addView(cardA, alp);
         cardA.addView(label("版本", 12, 0xFF7A7488));
-        tvVersion = label("v2.3", 22, 0xFF141318);
+        String verName = "?";
+        try { verName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignore) {}
+        tvVersion = label("v" + verName, 22, 0xFF141318);
         cardA.addView(tvVersion);
         cardA.addView(label("Android · 卡密续期", 11, 0xFF8A8496));
 
@@ -252,13 +256,8 @@ public class MainActivity extends Activity {
         jnkieListBox.setOrientation(LinearLayout.VERTICAL);
         ov.addView(jnkieListBox);
 
-        // ---- 日志 ----
-        ov.addView(sectionHeader("运行日志"));
+        // ---- 日志（界面不显示，仅写入 logcat 便于排查）----
         logView = label("", 11, 0xFF77737F);
-        logView.setTextIsSelectable(true);
-        logView.setBackground(bg(0x99FFFFFF, 16));
-        logView.setPadding(dp(12), dp(10), dp(12), dp(10));
-        ov.addView(logView);
 
         // ===================== 配置 =====================
         configScroll = new ScrollView(this);
@@ -326,6 +325,11 @@ public class MainActivity extends Activity {
 
         navOverview.setOnClickListener(v -> showPanel(true));
         navConfig.setOnClickListener(v -> showPanel(false));
+
+        jnkieHolder = new FrameLayout(this);
+        jnkieHolder.setLayoutParams(new LinearLayout.LayoutParams(1, 1));
+        jnkieHolder.setAlpha(0f);
+        rootV.addView(jnkieHolder);
 
         setContentView(rootV);
         showPanel(true);
@@ -729,11 +733,21 @@ public class MainActivity extends Activity {
         "if(k&&typeof k==='string'&&k.length>8){if(window.AndroidJnkie)AndroidJnkie.onKey(k);}}catch(e){}}" +
         "});}catch(e){}});}catch(e){}" +
         "return p;};}catch(e){}" +
+        "try{var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__u=u;return oo.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){var x=this;x.addEventListener('load',function(){try{var t=x.responseText;if(t&&t.indexOf('\"key\"')>=0){var j=JSON.parse(t);var k=j&&(j.key||(j.data&&j.data.key));if(k&&typeof k==='string'&&k.length>8){if(window.AndroidJnkie)AndroidJnkie.onKey(k);}}}catch(e){}});return os.apply(this,arguments);};}catch(e){}" +
         "if(window.__jnkTimer)clearInterval(window.__jnkTimer);" +
         "window.__jnkTimer=setInterval(function(){" +
         "var bs=document.querySelectorAll('button');" +
+        "var liked=null,O=null,G=null,T=null;" +
         "for(var i=0;i<bs.length;i++){var b=bs[i];var tx=(b.textContent||'').trim();if(b.disabled)continue;" +
-        "if((tx==='Open'||tx.indexOf('Get key')>=0||tx.indexOf('liked it')>=0||tx==='Try again')&&!b.__jnkClicked){b.__jnkClicked=true;try{if(window.AndroidJnkie)AndroidJnkie.log('click '+tx);b.click();}catch(e){}}}" +
+        "if(tx.indexOf('liked it')>=0)liked=b;" +
+        "else if(tx==='Open'&&!O)O=b;" +
+        "else if(tx.indexOf('Get key')>=0)G=b;" +
+        "else if(tx==='Try again')T=b;}" +
+        "function clk(b,name){if(b&&!b.__jnkClicked){b.__jnkClicked=true;try{if(window.AndroidJnkie)AndroidJnkie.log('click '+name);b.click();}catch(e){}}}" +
+        "if(T){clk(T,'Try again');return;}" +
+        "if(liked){clk(liked,'liked it');return;}" +
+        "if(O){clk(O,'Open');return;}" +
+        "if(G){clk(G,'Get key');return;}" +
         "},1500);" +
         "})();";
 
@@ -745,11 +759,8 @@ public class MainActivity extends Activity {
                 JnkieList.add(MainActivity.this, key);
                 rebuildJnkieList();
                 copyText(key);
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("重型钓鱼卡密（已复制）")
-                        .setMessage(key)
-                        .setPositiveButton("好", null)
-                        .show();
+                if (jnkieHolder != null) jnkieHolder.removeAllViews();
+                toast("已获取卡密并复制：" + key);
             });
         }
 
@@ -760,6 +771,8 @@ public class MainActivity extends Activity {
     }
 
     private void openJnkieDialog() {
+        if (jnkieHolder == null) return;
+        jnkieHolder.removeAllViews();
         WebView wv = new WebView(this);
         wv.getSettings().setJavaScriptEnabled(true);
         wv.getSettings().setDomStorageEnabled(true);
@@ -768,7 +781,10 @@ public class MainActivity extends Activity {
         wv.setWebChromeClient(new android.webkit.WebChromeClient() {
             @Override
             public void onConsoleMessage(String message, int lineNumber, String sourceID) {
-                if (message != null) appendLog("[jnkie console] " + message);
+                if (message == null) return;
+                String m = message.length() > 200 ? message.substring(0, 200) : message;
+                if (m.contains("object Object") || m.contains("HTMLDivElement") || m.contains("Access to image")) return;
+                appendLog("[jnkie console] " + m);
             }
         });
         wv.setWebViewClient(new WebViewClient() {
@@ -782,12 +798,28 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                if (url != null && !url.startsWith("https://jnkie.com") && !url.startsWith("about:")) {
-                    appendLog("[jnkie] 跳到外部页，8 秒后自动返回：" + url);
-                    view.postDelayed(() -> {
-                        try { if (view.canGoBack()) view.goBack(); } catch (Exception ignore) {}
-                    }, 8000);
+                if (url == null) return;
+                if (url.startsWith("https://jnkie.com")) {
+                    jnkieLastUrl = url;
+                    return;
                 }
+                if (url.startsWith("about:")) return;
+                jnkieLastUrl = jnkieLastUrl == null ? "https://jnkie.com/overview/tikcet" : jnkieLastUrl;
+                final String backTo = jnkieLastUrl;
+                appendLog("[jnkie] 跳到外部页，5 秒后自动返回：" + url);
+                view.postDelayed(() -> {
+                    try {
+                        if (view.canGoBack()) {
+                            appendLog("[jnkie] 5秒到，goBack");
+                            view.goBack();
+                        } else {
+                            appendLog("[jnkie] 5秒到，canGoBack=false，loadUrl 回 " + backTo);
+                            view.loadUrl(backTo);
+                        }
+                    } catch (Exception e) {
+                        appendLog("[jnkie] 返回异常：" + e);
+                    }
+                }, 5000);
             }
 
             @Override
@@ -796,21 +828,35 @@ public class MainActivity extends Activity {
             }
         });
         wv.loadUrl("https://jnkie.com/overview/tikcet");
-        AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("重型钓鱼卡密（jnkie）")
-                .setView(wv)
-                .setNegativeButton("关闭", null)
-                .create();
-        dlg.show();
-        try {
-            android.view.WindowManager.LayoutParams lp = dlg.getWindow().getAttributes();
-            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-            lp.height = (int) (getResources().getDisplayMetrics().heightPixels * 0.78);
-            dlg.getWindow().setAttributes(lp);
-        } catch (Exception ignore) {}
+        jnkieHolder.addView(wv, new FrameLayout.LayoutParams(1, 1));
+        toast("正在后台获取卡密，请稍候…");
+        appendLog("[jnkie] 开始后台获取卡密");
+        jnkieHolder.postDelayed(new Runnable() {
+            int tick = 0;
+            @Override
+            public void run() {
+                try {
+                    if (jnkieHolder == null || jnkieHolder.getChildCount() == 0) return;
+                    WebView w = (WebView) jnkieHolder.getChildAt(0);
+                    w.evaluateJavascript(JNKIE_JS, null);
+                    if (tick++ % 4 == 0) {
+                        w.evaluateJavascript("(function(){return location.href})()",
+                                value -> appendLog("[jnkie state] " + value));
+                    }
+                } catch (Exception ignore) {}
+                try { jnkieHolder.postDelayed(this, 1500); } catch (Exception ignore) {}
+            }
+        }, 1500);
     }
 
     private void appendLog(String s) {
+        try { android.util.Log.d("jnkie", s); } catch (Exception ignore) {}
+        try {
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(
+                    new java.io.File(getFilesDir(), "jnkie.log"), true);
+            fos.write((s + "\n").getBytes("UTF-8"));
+            fos.close();
+        } catch (Exception ignore) {}
         runOnUiThread(() -> {
             logLines.addLast(fmt.format(new Date()) + ' ' + s);
             while (logLines.size() > 200) logLines.removeFirst();
