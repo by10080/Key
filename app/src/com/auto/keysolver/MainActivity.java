@@ -53,6 +53,11 @@ public class MainActivity extends Activity {
     private ScrollView configScroll;
     private TextView navOverview;
     private TextView navConfig;
+    private ScrollView adminScroll;
+    private TextView navAdmin;
+    private LinearLayout adminListBox;
+    private int adminPage = 1;
+    private static final String ADMIN_TOKEN = "27ec4c41-d24f-4e0c-9305-d0397c991418";
     private FrameLayout jnkieHolder;
     private String jnkieLastUrl;
 
@@ -303,6 +308,37 @@ public class MainActivity extends Activity {
         addAction(cfg, "加群 977376529（重型钓鱼脚本）", 0xFFF1EDFF, 0xFF4B3FA8, v -> openGroupLink());
         addAction(cfg, "重型钓鱼卡密（JNKIE 自动获取）", 0xFFF1EDFF, 0xFF4B3FA8, v -> openJnkieDialog());
 
+        // ===================== 作者后台 =====================
+        adminScroll = new ScrollView(this);
+        adminScroll.setVisibility(View.GONE);
+        wrap.addView(adminScroll);
+        LinearLayout adm = new LinearLayout(this);
+        adm.setOrientation(LinearLayout.VERTICAL);
+        adm.setPadding(dp(18), dp(20), dp(18), dp(24));
+        adminScroll.addView(adm);
+        TextView admTitle = label("作者后台（JNKIE）", 24, 0xFF141318);
+        admTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        adm.addView(admTitle);
+        adm.addView(label("查看卡密创建时间 / 使用人 / 删除卡密", 12, 0xFF7A7488));
+        Button refreshAdmin = cardButton("刷新卡密列表", 0xFF4B3FA8, 0xFFFFFFFF);
+        refreshAdmin.setOnClickListener(v -> loadAdminKeys(adminPage));
+        LinearLayout.LayoutParams arp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        arp.topMargin = dp(12);
+        adm.addView(refreshAdmin, arp);
+        LinearLayout pageRow = new LinearLayout(this);
+        pageRow.setOrientation(LinearLayout.HORIZONTAL);
+        adm.addView(pageRow);
+        Button prevBtn = cardButton("上一页", 0xFFF1EDFF, 0xFF4B3FA8);
+        prevBtn.setOnClickListener(v -> { if (adminPage > 1) { adminPage--; loadAdminKeys(adminPage); } });
+        pageRow.addView(prevBtn);
+        Button nextBtn = cardButton("下一页", 0xFFF1EDFF, 0xFF4B3FA8);
+        nextBtn.setOnClickListener(v -> { adminPage++; loadAdminKeys(adminPage); });
+        pageRow.addView(nextBtn);
+        adminListBox = new LinearLayout(this);
+        adminListBox.setOrientation(LinearLayout.VERTICAL);
+        adm.addView(adminListBox);
+
         // ===================== 底部导航 =====================
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
@@ -323,8 +359,14 @@ public class MainActivity extends Activity {
         navConfig.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         nav.addView(navConfig);
 
-        navOverview.setOnClickListener(v -> showPanel(true));
-        navConfig.setOnClickListener(v -> showPanel(false));
+        navOverview.setOnClickListener(v -> showPanel(0));
+        navConfig.setOnClickListener(v -> showPanel(1));
+        navAdmin = label("作者", 14, 0xFF7A7488);
+        navAdmin.setGravity(Gravity.CENTER);
+        navAdmin.setPadding(dp(8), dp(12), dp(8), dp(12));
+        navAdmin.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        nav.addView(navAdmin);
+        navAdmin.setOnClickListener(v -> { showPanel(2); loadAdminKeys(adminPage); });
 
         jnkieHolder = new FrameLayout(this);
         jnkieHolder.setLayoutParams(new LinearLayout.LayoutParams(1, 1));
@@ -332,7 +374,7 @@ public class MainActivity extends Activity {
         rootV.addView(jnkieHolder);
 
         setContentView(rootV);
-        showPanel(true);
+        showPanel(0);
     }
 
     private void addAction(LinearLayout parent, String text, int bgColor, int textColor, View.OnClickListener l) {
@@ -344,14 +386,124 @@ public class MainActivity extends Activity {
         parent.addView(b, lp);
     }
 
-    private void showPanel(boolean overview) {
+    private void showPanel(int mode) {
         if (overviewScroll == null) return;
-        overviewScroll.setVisibility(overview ? View.VISIBLE : View.GONE);
-        configScroll.setVisibility(overview ? View.GONE : View.VISIBLE);
-        navOverview.setBackground(overview ? bg(0xFFE9E4FF, 20) : null);
-        navConfig.setBackground(overview ? null : bg(0xFFE9E4FF, 20));
-        navOverview.setTextColor(overview ? 0xFF141318 : 0xFF7A7488);
-        navConfig.setTextColor(overview ? 0xFF7A7488 : 0xFF141318);
+        overviewScroll.setVisibility(mode == 0 ? View.VISIBLE : View.GONE);
+        configScroll.setVisibility(mode == 1 ? View.VISIBLE : View.GONE);
+        adminScroll.setVisibility(mode == 2 ? View.VISIBLE : View.GONE);
+        navOverview.setBackground(mode == 0 ? bg(0xFFE9E4FF, 20) : null);
+        navConfig.setBackground(mode == 1 ? bg(0xFFE9E4FF, 20) : null);
+        navAdmin.setBackground(mode == 2 ? bg(0xFFE9E4FF, 20) : null);
+        navOverview.setTextColor(mode == 0 ? 0xFF141318 : 0xFF7A7488);
+        navConfig.setTextColor(mode == 1 ? 0xFF141318 : 0xFF7A7488);
+        navAdmin.setTextColor(mode == 2 ? 0xFF141318 : 0xFF7A7488);
+    }
+
+    // ------------------------------------------------------------------
+    // 作者后台：管理员 API（api/v2/keys）
+    // ------------------------------------------------------------------
+
+    private void loadAdminKeys(final int page) {
+        toast("正在加载卡密…");
+        new Thread(() -> {
+            try {
+                String out = adminHttp("GET", "https://api.jnkie.com/api/v2/keys?limit=100&page=" + page, null);
+                final org.json.JSONObject j = new org.json.JSONObject(out);
+                final org.json.JSONArray arr = j.optJSONArray("keys");
+                final org.json.JSONObject pg = j.optJSONObject("pagination");
+                runOnUiThread(() -> renderAdminKeys(arr, pg));
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("加载失败：" + e.getMessage()));
+            }
+        }, "admin-keys").start();
+    }
+
+    private String adminHttp(String method, String url, String body) throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setRequestMethod(method);
+        c.setRequestProperty("Authorization", "Bearer " + ADMIN_TOKEN);
+        c.setRequestProperty("Accept", "application/json");
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(25000);
+        if (body != null) {
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            c.getOutputStream().write(body.getBytes("UTF-8"));
+        }
+        int code = c.getResponseCode();
+        java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        if (in != null) while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+        if (in != null) in.close();
+        String resp = new String(bo.toByteArray(), "UTF-8");
+        if (code >= 400) throw new Exception("HTTP " + code + " " + resp);
+        return resp;
+    }
+
+    private void renderAdminKeys(org.json.JSONArray arr, org.json.JSONObject pg) {
+        adminListBox.removeAllViews();
+        if (pg != null) {
+            adminListBox.addView(label("共 " + pg.optInt("total") + " 条 · 第 " + pg.optInt("page")
+                    + " / " + pg.optInt("totalPages") + " 页", 11, 0xFF7A7488));
+        }
+        if (arr == null || arr.length() == 0) {
+            adminListBox.addView(label("没有卡密", 12, 0xFF8A8496));
+            return;
+        }
+        for (int i = 0; i < arr.length(); i++) {
+            final org.json.JSONObject k = arr.optJSONObject(i);
+            if (k == null) continue;
+            final long kid = k.optLong("id");
+            final String kv = k.optString("key_value", "");
+            LinearLayout card = card();
+            adminListBox.addView(card);
+            TextView t1 = label("#" + kid + "   " + kv, 12, 0xFF141318);
+            t1.setTypeface(Typeface.MONOSPACE);
+            card.addView(t1);
+            String created = k.optString("created_at", "").replace("T", " ").replace(".000Z", "");
+            String used = k.optString("used_at", "");
+            if ("null".equals(used) || used.isEmpty()) used = "未使用";
+            String dg = k.optString("discord_id", "");
+            if ("null".equals(dg)) dg = "";
+            String rb = k.optString("roblox_username", "");
+            if ("null".equals(rb)) rb = "";
+            String hws = k.optString("hwids", "");
+            if ("null".equals(hws)) hws = "";
+            StringBuilder sb = new StringBuilder();
+            sb.append("创建：").append(created);
+            sb.append("\n使用：").append(used);
+            if (!dg.isEmpty()) sb.append("\nDiscord：").append(dg);
+            if (!rb.isEmpty()) sb.append("\nRoblox：").append(rb);
+            if (!hws.isEmpty()) sb.append("\nHWID：").append(hws);
+            card.addView(label(sb.toString(), 11, 0xFF7A7488));
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            card.addView(btnRow);
+            Button cp = cardButton("复制", 0xFFF1EDFF, 0xFF4B3FA8);
+            cp.setOnClickListener(v -> copyText(kv));
+            btnRow.addView(cp);
+            Button del = cardButton("删除", 0xFFFFEDEA, 0xFFB3261E);
+            del.setOnClickListener(v -> deleteAdminKey(kid, kv));
+            btnRow.addView(del);
+        }
+    }
+
+    private void deleteAdminKey(final long id, final String kv) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除卡密")
+                .setMessage(kv + "\n确定删除这张卡密？")
+                .setPositiveButton("删除", (d, w) -> new Thread(() -> {
+                    try {
+                        adminHttp("DELETE", "https://api.jnkie.com/api/v2/keys/" + id, null);
+                        runOnUiThread(() -> { toast("已删除"); loadAdminKeys(adminPage); });
+                    } catch (Exception e) {
+                        runOnUiThread(() -> toast("删除失败：" + e.getMessage()));
+                    }
+                }, "admin-del").start())
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private String dailyText() {
@@ -641,6 +793,7 @@ public class MainActivity extends Activity {
     private void rebuildJnkieList() {
         if (jnkieListBox == null) return;
         jnkieListBox.removeAllViews();
+        JnkieList.prune(this);
         java.util.List<JnkieList.Item> list = JnkieList.load(this);
         Button getNew = cardButton("＋ 获取新卡密（JNKIE 自动）", 0xFFF1EDFF, 0xFF4B3FA8);
         getNew.setOnClickListener(v -> openJnkieDialog());
@@ -651,6 +804,7 @@ public class MainActivity extends Activity {
             return;
         }
         for (int i = 0; i < list.size(); i++) {
+            final int idx = i;
             final JnkieList.Item it = list.get(i);
             LinearLayout card = card();
             jnkieListBox.addView(card);
@@ -666,9 +820,20 @@ public class MainActivity extends Activity {
             TextView info = label("3 天有效（首次使用后计时）", 11, 0xFF7A7488);
             card.addView(info);
 
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            card.addView(btnRow);
+
             Button cp = cardButton("复制", 0xFFF1EDFF, 0xFF4B3FA8);
             cp.setOnClickListener(v -> copyText(it.key));
-            card.addView(cp);
+            btnRow.addView(cp);
+
+            Button del = cardButton("删除", 0xFFFFEDEA, 0xFFB3261E);
+            del.setOnClickListener(v -> {
+                JnkieList.removeAt(this, idx);
+                rebuildJnkieList();
+            });
+            btnRow.addView(del);
         }
     }
 
