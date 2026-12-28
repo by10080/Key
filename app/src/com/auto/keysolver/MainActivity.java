@@ -64,6 +64,9 @@ public class MainActivity extends Activity {
     private LinearLayout whiteListBox;
     private LinearLayout blackListBox;
     private LinearLayout wlViewBox;
+    private TextView wlTitle, blTitle, wlReadTitle;
+    private int wlCount = 0, blCount = 0;
+    private boolean wlOpen = false, blOpen = false, wlReadOpen = false;
     private final android.os.Handler wlPoll = new android.os.Handler(android.os.Looper.getMainLooper());
     private static String wlEtag = null;
     private static org.json.JSONObject wlJsonCache = null;
@@ -299,9 +302,16 @@ public class MainActivity extends Activity {
         ov.addView(jnkieListBox);
 
         if (!AUTHOR_BUILD) {
-            ov.addView(sectionHeader("白名单（只读）"));
+            wlReadTitle = sectionHeader("白名单（只读）▼");
+            wlReadTitle.setOnClickListener(v -> {
+                wlReadOpen = !wlReadOpen;
+                wlViewBox.setVisibility(wlReadOpen ? View.VISIBLE : View.GONE);
+                wlReadTitle.setText("白名单（只读）" + (wlReadOpen ? "▲" : "▼"));
+            });
+            ov.addView(wlReadTitle);
             wlViewBox = new LinearLayout(this);
             wlViewBox.setOrientation(LinearLayout.VERTICAL);
+            wlViewBox.setVisibility(View.GONE);
             ov.addView(wlViewBox);
         }
 
@@ -364,7 +374,12 @@ public class MainActivity extends Activity {
         admTitle.setTypeface(Typeface.DEFAULT_BOLD);
         adm.addView(admTitle);
         adm.addView(label("查看卡密创建时间 / 使用人 / 删除卡密", 12, 0xFF7A7488));
-        TextView wlTitle = label("白名单用户（名单内的 Roblox 用户名可获取卡密/用脚本）", 14, 0xFF5B5B66);
+        wlTitle = label("白名单用户（0）▼ 点此展开", 14, 0xFF5B5B66);
+        wlTitle.setOnClickListener(v -> {
+            wlOpen = !wlOpen;
+            whiteListBox.setVisibility(wlOpen ? View.VISIBLE : View.GONE);
+            wlTitle.setText("白名单用户（" + wlCount + "）" + (wlOpen ? "▲" : "▼") + " 点此展开");
+        });
         LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         wlp.topMargin = dp(18);
@@ -381,9 +396,15 @@ public class MainActivity extends Activity {
         wlRow.addView(wlAddBtn);
         whiteListBox = new LinearLayout(this);
         whiteListBox.setOrientation(LinearLayout.VERTICAL);
+        whiteListBox.setVisibility(View.GONE);
         adm.addView(whiteListBox);
 
-        TextView blTitle = label("黑名单（QQ 邮箱 / Roblox 用户名 / HWID）", 14, 0xFF5B5B66);
+        blTitle = label("黑名单（0）▼ 点此展开", 14, 0xFF5B5B66);
+        blTitle.setOnClickListener(v -> {
+            blOpen = !blOpen;
+            blackListBox.setVisibility(blOpen ? View.VISIBLE : View.GONE);
+            blTitle.setText("黑名单（" + blCount + "）" + (blOpen ? "▲" : "▼") + " 点此展开");
+        });
         LinearLayout.LayoutParams blpm = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blpm.topMargin = dp(18);
@@ -400,6 +421,7 @@ public class MainActivity extends Activity {
         blRow.addView(blAddBtn);
         blackListBox = new LinearLayout(this);
         blackListBox.setOrientation(LinearLayout.VERTICAL);
+        blackListBox.setVisibility(View.GONE);
         adm.addView(blackListBox);
         LinearLayout searchRow = new LinearLayout(this);
         searchRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -943,6 +965,9 @@ public class MainActivity extends Activity {
 
     private void renderBlacklist(org.json.JSONArray list) {
         if (blackListBox == null) return;
+        blCount = list == null ? 0 : list.length();
+        if (blTitle != null)
+            blTitle.setText("黑名单（" + blCount + "）" + (blOpen ? "▲" : "▼") + " 点此展开");
         blackListBox.removeAllViews();
         if (list == null || list.length() == 0) {
             blackListBox.addView(label("（黑名单为空）", 12, 0xFF8A8496));
@@ -1173,6 +1198,9 @@ public class MainActivity extends Activity {
 
     private void renderWhitelist(org.json.JSONArray users) {
         if (whiteListBox == null) return;
+        wlCount = users == null ? 0 : users.length();
+        if (wlTitle != null)
+            wlTitle.setText("白名单用户（" + wlCount + "）" + (wlOpen ? "▲" : "▼") + " 点此展开");
         whiteListBox.removeAllViews();
         if (users == null || users.length() == 0) {
             whiteListBox.addView(label("（白名单为空）", 12, 0xFF8A8496));
