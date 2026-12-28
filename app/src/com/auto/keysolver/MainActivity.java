@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
     private TextView navAdmin;
     private LinearLayout adminListBox;
     private int adminPage = 1;
+    static final boolean AUTHOR_BUILD = true;   // 作者版 = true；普通版 = false
     private static final String ADMIN_TOKEN = "27ec4c41-d24f-4e0c-9305-d0397c991418";
     private FrameLayout jnkieHolder;
     private String jnkieLastUrl;
@@ -361,12 +362,14 @@ public class MainActivity extends Activity {
 
         navOverview.setOnClickListener(v -> showPanel(0));
         navConfig.setOnClickListener(v -> showPanel(1));
-        navAdmin = label("作者", 14, 0xFF7A7488);
+        navAdmin = label("管理员", 14, 0xFF7A7488);
         navAdmin.setGravity(Gravity.CENTER);
         navAdmin.setPadding(dp(8), dp(12), dp(8), dp(12));
         navAdmin.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        nav.addView(navAdmin);
-        navAdmin.setOnClickListener(v -> { showPanel(2); loadAdminKeys(adminPage); });
+        if (AUTHOR_BUILD) {
+            nav.addView(navAdmin);
+            navAdmin.setOnClickListener(v -> { showPanel(2); loadAdminKeys(adminPage); });
+        }
 
         jnkieHolder = new FrameLayout(this);
         jnkieHolder.setLayoutParams(new LinearLayout.LayoutParams(1, 1));
@@ -390,13 +393,13 @@ public class MainActivity extends Activity {
         if (overviewScroll == null) return;
         overviewScroll.setVisibility(mode == 0 ? View.VISIBLE : View.GONE);
         configScroll.setVisibility(mode == 1 ? View.VISIBLE : View.GONE);
-        adminScroll.setVisibility(mode == 2 ? View.VISIBLE : View.GONE);
+        adminScroll.setVisibility(mode == 2 && AUTHOR_BUILD ? View.VISIBLE : View.GONE);
         navOverview.setBackground(mode == 0 ? bg(0xFFE9E4FF, 20) : null);
         navConfig.setBackground(mode == 1 ? bg(0xFFE9E4FF, 20) : null);
-        navAdmin.setBackground(mode == 2 ? bg(0xFFE9E4FF, 20) : null);
+        if (navAdmin != null) navAdmin.setBackground(mode == 2 ? bg(0xFFE9E4FF, 20) : null);
         navOverview.setTextColor(mode == 0 ? 0xFF141318 : 0xFF7A7488);
         navConfig.setTextColor(mode == 1 ? 0xFF141318 : 0xFF7A7488);
-        navAdmin.setTextColor(mode == 2 ? 0xFF141318 : 0xFF7A7488);
+        if (navAdmin != null) navAdmin.setTextColor(mode == 2 ? 0xFF141318 : 0xFF7A7488);
     }
 
     // ------------------------------------------------------------------
@@ -442,6 +445,30 @@ public class MainActivity extends Activity {
         return resp;
     }
 
+    private static String js(org.json.JSONObject o, String k) {
+        if (o == null || o.isNull(k)) return "";
+        String v = o.optString(k, "");
+        return "null".equals(v) ? "" : v;
+    }
+
+    private static long parseIso(String s) {
+        try {
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+            f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            return f.parse(s.substring(0, 19)).getTime();
+        } catch (Exception e) { return 0; }
+    }
+
+    private static String ago(long t) {
+        if (t <= 0) return "";
+        long m = (System.currentTimeMillis() - t) / 60000;
+        if (m < 1) return "刚刚";
+        if (m < 60) return m + " 分钟前";
+        long h = m / 60;
+        if (h < 48) return h + " 小时前";
+        return (h / 24) + " 天前";
+    }
+
     private void renderAdminKeys(org.json.JSONArray arr, org.json.JSONObject pg) {
         adminListBox.removeAllViews();
         if (pg != null) {
@@ -459,25 +486,80 @@ public class MainActivity extends Activity {
             final String kv = k.optString("key_value", "");
             LinearLayout card = card();
             adminListBox.addView(card);
-            TextView t1 = label("#" + kid + "   " + kv, 12, 0xFF141318);
-            t1.setTypeface(Typeface.MONOSPACE);
-            card.addView(t1);
-            String created = k.optString("created_at", "").replace("T", " ").replace(".000Z", "");
-            String used = k.optString("used_at", "");
-            if ("null".equals(used) || used.isEmpty()) used = "未使用";
-            String dg = k.optString("discord_id", "");
-            if ("null".equals(dg)) dg = "";
-            String rb = k.optString("roblox_username", "");
-            if ("null".equals(rb)) rb = "";
-            String hws = k.optString("hwids", "");
-            if ("null".equals(hws)) hws = "";
+
+            boolean used = !js(k, "used_at").isEmpty();
+            boolean invalid = k.optBoolean("is_invalidated", false);
+            long usedT = parseIso(js(k, "used_at"));
+            long expT = parseIso(js(k, "expires_at"));
+            String exec = js(k, "executor_name");
+            if (exec.isEmpty()) {
+                org.json.JSONArray hw = k.optJSONArray("hwids");
+                if (hw != null) for (int j = 0; j < hw.length() && exec.isEmpty(); j++) {
+                    org.json.JSONObject h = hw.optJSONObject(j);
+                    if (h != null) exec = js(h, "executor_name");
+                }
+            }
+            String user = js(k, "roblox_username");
+            String dg = js(k, "discord_id");
+
+            // 第一行：● Used / ● Active  +  ⚡Delta  +  in 61h
+            String status = invalid ? "已失效" : (used ? "Used" : "Active");
+            String tail = "";
+            if (expT > 0) {
+                long d = expT - System.currentTimeMillis();
+                tail = d > 0 ? ("in " + (d / 3600000) + "h") : "已过期";
+            } else if (k.optBoolean("expiry_on_first_use", false)) {
+                tail = used ? "已用" : "首次使用后计时";
+            }
+            StringBuilder head = new StringBuilder();
+            head.append("● ").append(status);
+            if (!exec.isEmpty()) head.append("   ⚡ ").append(exec);
+            if (!tail.isEmpty()) head.append("   ⏱ ").append(tail);
+            TextView headTv = label(head.toString(), 13, invalid ? 0xFFB3261E : (used ? 0xFF4B3FA8 : 0xFF2E7D32));
+            card.addView(headTv);
+            card.setOnClickListener(v -> copyText(kv));
+
+            TextView keyTv = label(kv, 13, 0xFF141318);
+            keyTv.setTypeface(Typeface.MONOSPACE);
+            card.addView(keyTv);
+
+            // 用户行
+            String who = user.isEmpty() ? (dg.isEmpty() ? "" : ("Discord " + dg)) : user;
+            if (!who.isEmpty()) {
+                String line = "👤 " + who;
+                if (usedT > 0) line += "   ·   " + ago(usedT) + " 使用";
+                card.addView(label(line, 12, 0xFFE94FA8));
+            } else if (usedT > 0) {
+                card.addView(label("👤 ——   ·   " + ago(usedT) + " 使用", 12, 0xFF7A7488));
+            }
+
+            // 详情
+            final TextView details = label("", 11, 0xFF7A7488);
+            details.setVisibility(View.GONE);
             StringBuilder sb = new StringBuilder();
-            sb.append("创建：").append(created);
-            sb.append("\n使用：").append(used);
+            sb.append("创建：").append(js(k, "created_at").replace("T", " ").replace(".000Z", ""));
+            sb.append("\n使用：").append(js(k, "used_at").isEmpty() ? "未使用" : js(k, "used_at").replace("T", " ").replace(".000Z", ""));
+            sb.append("\n到期：").append(js(k, "expires_at").isEmpty() ? "首次使用后 " + (k.optInt("validity_minutes") / 60) + " 小时" : js(k, "expires_at").replace("T", " ").replace(".000Z", ""));
+            if (!user.isEmpty()) sb.append("\nRoblox：").append(user);
             if (!dg.isEmpty()) sb.append("\nDiscord：").append(dg);
-            if (!rb.isEmpty()) sb.append("\nRoblox：").append(rb);
-            if (!hws.isEmpty()) sb.append("\nHWID：").append(hws);
-            card.addView(label(sb.toString(), 11, 0xFF7A7488));
+            org.json.JSONArray hw = k.optJSONArray("hwids");
+            if (hw != null) for (int j = 0; j < hw.length(); j++) {
+                org.json.JSONObject h = hw.optJSONObject(j);
+                if (h != null) sb.append("\nHWID：").append(js(h, "hwid"))
+                        .append(h == null ? "" : ("  " + js(h, "executor_name")));
+            }
+            sb.append("\nID：").append(kid).append("   service ").append(js(k, "service_name"));
+            details.setText(sb.toString());
+            card.addView(details);
+
+            final TextView toggle = label("ⓘ 显示详情", 12, 0xFF4B3FA8);
+            toggle.setOnClickListener(v -> {
+                boolean show = details.getVisibility() != View.VISIBLE;
+                details.setVisibility(show ? View.VISIBLE : View.GONE);
+                toggle.setText(show ? "收起详情" : "ⓘ 显示详情");
+            });
+            card.addView(toggle);
+
             LinearLayout btnRow = new LinearLayout(this);
             btnRow.setOrientation(LinearLayout.HORIZONTAL);
             card.addView(btnRow);
