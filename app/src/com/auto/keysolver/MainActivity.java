@@ -359,7 +359,6 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 loadWhitelistReadonly();
-                checkAnnouncement();
                 wlPoll.postDelayed(this, 6000);
             }
         }, 4000);
@@ -653,21 +652,20 @@ public class MainActivity extends Activity {
         adm.addView(admTitle);
         adm.addView(label("查看卡密创建时间 / 使用人 / 删除卡密", 12, 0xFF7A7488));
         if (AUTHOR_BUILD) {
-            TextView annTitle = label("远程公告（普通版打开会自动弹窗显示）", 14, 0xFF5B5B66);
             LinearLayout.LayoutParams anlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             anlp.topMargin = dp(16);
-            adm.addView(annTitle, anlp);
-            annEt = new EditText(this);
-            annEt.setHint("输入公告内容…");
-            annEt.setMinLines(2);
-            adm.addView(annEt);
-            Button annPub = cardButton("发布公告", 0xFF4B3FA8, 0xFFFFFFFF);
-            annPub.setOnClickListener(v -> publishAnnouncement(annEt.getText().toString().trim()));
-            adm.addView(annPub);
-            Button annClr = cardButton("清空公告", 0xFFF1EDFF, 0xFF4B3FA8);
-            annClr.setOnClickListener(v -> clearAnnouncement());
-            adm.addView(annClr);
+            TextView annNote = label("公告 / 白名单 / 黑名单 在米验后台修改（公告栏 + 云端配置）", 12, 0xFF7A7488);
+            adm.addView(annNote, anlp);
+            Button miyanBtn = cardButton("打开米验后台（公告 / 云端配置）", 0xFF4B3FA8, 0xFFFFFFFF);
+            miyanBtn.setOnClickListener(v -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://my.blyfw.cn/user/index.php")));
+                } catch (Exception e) { toast("打不开：" + e.getMessage()); }
+            });
+            adm.addView(miyanBtn);
+            adm.addView(label("云端配置 JSON 示例：{\"users\":[\"rdd747\"],\"blacklist\":[]}", 11, 0xFF8A8496));
         }
         wlTitle = label("白名单用户（0）▼ 点此展开", 14, 0xFF5B5B66);
         wlTitle.setOnClickListener(v -> {
@@ -679,16 +677,6 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         wlp.topMargin = dp(18);
         adm.addView(wlTitle, wlp);
-        LinearLayout wlRow = new LinearLayout(this);
-        wlRow.setOrientation(LinearLayout.HORIZONTAL);
-        adm.addView(wlRow);
-        final EditText wlInput = new EditText(this);
-        wlInput.setSingleLine(true);
-        wlInput.setHint("Roblox 用户名 或 QQ 邮箱");
-        wlRow.addView(wlInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button wlAddBtn = cardButton("添加", 0xFF4B3FA8, 0xFFFFFFFF);
-        wlAddBtn.setOnClickListener(v -> addWhitelist(wlInput.getText().toString().trim()));
-        wlRow.addView(wlAddBtn);
         whiteListBox = new LinearLayout(this);
         whiteListBox.setOrientation(LinearLayout.VERTICAL);
         whiteListBox.setVisibility(View.GONE);
@@ -704,16 +692,6 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blpm.topMargin = dp(18);
         adm.addView(blTitle, blpm);
-        LinearLayout blRow = new LinearLayout(this);
-        blRow.setOrientation(LinearLayout.HORIZONTAL);
-        adm.addView(blRow);
-        final EditText blInput = new EditText(this);
-        blInput.setSingleLine(true);
-        blInput.setHint("QQ邮箱 / Roblox 用户名 / HWID");
-        blRow.addView(blInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button blAddBtn = cardButton("拉黑", 0xFFFFEDEA, 0xFFB3261E);
-        blAddBtn.setOnClickListener(v -> addBlacklist(blInput.getText().toString().trim()));
-        blRow.addView(blAddBtn);
         blackListBox = new LinearLayout(this);
         blackListBox.setOrientation(LinearLayout.VERTICAL);
         blackListBox.setVisibility(View.GONE);
@@ -1417,15 +1395,13 @@ public class MainActivity extends Activity {
 
     private void loadWhitelist() {
         new Thread(() -> {
-            final org.json.JSONArray a = loadWhitelistNow();
-            runOnUiThread(() -> renderWhitelist(a));
-            try {
-                String out = fetchWhitelistJson().toString();
-                final org.json.JSONArray bl = new org.json.JSONObject(out).optJSONArray("blacklist");
-                runOnUiThread(() -> renderBlacklist(bl == null ? new org.json.JSONArray() : bl));
-            } catch (Exception e) {
-                runOnUiThread(() -> renderBlacklist(new org.json.JSONArray()));
-            }
+            org.json.JSONObject up = miyanUpdate();
+            org.json.JSONArray[] r = parseMiyanConfigs(up);
+            final org.json.JSONArray a = r[0], bl = r[1];
+            runOnUiThread(() -> {
+                renderWhitelist(a == null ? new org.json.JSONArray() : a);
+                renderBlacklist(bl == null ? new org.json.JSONArray() : bl);
+            });
         }, "wl-load").start();
     }
 
@@ -1440,18 +1416,7 @@ public class MainActivity extends Activity {
             return;
         }
         for (int i = 0; i < list.length(); i++) {
-            final org.json.JSONArray cur = list;
-            final String em = list.optString(i, "");
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            blackListBox.addView(row);
-            TextView t = label("🚫 " + em, 13, 0xFFB3261E);
-            t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            row.addView(t);
-            Button del = cardButton("移出", 0xFFF1EDFF, 0xFF4B3FA8);
-            final int idx = i;
-            del.setOnClickListener(v -> removeBlacklist(idx, cur));
-            row.addView(del);
+            blackListBox.addView(label("🚫 " + list.optString(i, ""), 13, 0xFFB3261E));
         }
     }
 
@@ -1726,17 +1691,7 @@ public class MainActivity extends Activity {
             return;
         }
         for (int i = 0; i < users.length(); i++) {
-            final int idx = i;
-            final String name = users.optString(i, "");
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            whiteListBox.addView(row);
-            TextView t = label("● " + name, 13, 0xFF2E7D32);
-            t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            row.addView(t);
-            Button del = cardButton("删除", 0xFFFFEDEA, 0xFFB3261E);
-            del.setOnClickListener(v -> removeWhitelist(idx, users));
-            row.addView(del);
+            whiteListBox.addView(label("● " + users.optString(i, ""), 13, 0xFF2E7D32));
         }
     }
 
@@ -2435,13 +2390,27 @@ public class MainActivity extends Activity {
     private void loadWhitelistReadonly() {
         if (wlViewBox == null || blViewBox == null) return;
         new Thread(() -> {
-            org.json.JSONObject j = fetchWhitelistJson();
-            final org.json.JSONArray a = j.optJSONArray("users");
-            final org.json.JSONArray bl = j.optJSONArray("blacklist");
-            runOnUiThread(() -> renderReadonlyLists(
-                    a == null ? new org.json.JSONArray() : a,
-                    bl == null ? new org.json.JSONArray() : bl));
-        }, "wl-view").start();
+            org.json.JSONObject up = miyanUpdate();
+            org.json.JSONArray[] r = parseMiyanConfigs(up);
+            final org.json.JSONArray a = r[0], bl = r[1];
+            String notice = "";
+            if (up != null) {
+                String n = up.optString("notice", "");
+                if (!n.isEmpty() && !"null".equals(n)) notice = n;
+            }
+            final String fn = notice;
+            runOnUiThread(() -> {
+                renderReadonlyLists(a == null ? new org.json.JSONArray() : a,
+                        bl == null ? new org.json.JSONArray() : bl);
+                if (!fn.isEmpty()) {
+                    String last = getSharedPreferences("state", MODE_PRIVATE).getString("miyan_notice", "");
+                    if (!fn.equals(last)) {
+                        getSharedPreferences("state", MODE_PRIVATE).edit().putString("miyan_notice", fn).apply();
+                        showAnnouncementDialog(fn, fn.hashCode());
+                    }
+                }
+            });
+        }, "miyan-poll").start();
     }
 
     private void refreshUserSettings() {
