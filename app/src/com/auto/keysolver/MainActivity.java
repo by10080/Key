@@ -64,6 +64,8 @@ public class MainActivity extends Activity {
     private LinearLayout whiteListBox;
     private LinearLayout blackListBox;
     private LinearLayout wlViewBox;
+    private LinearLayout blViewBox;
+    private boolean banDlgShowing = false;
     private TextView wlTitle, blTitle, wlReadTitle;
     private int wlCount = 0, blCount = 0;
     private boolean wlOpen = false, blOpen = false, wlReadOpen = false;
@@ -302,17 +304,16 @@ public class MainActivity extends Activity {
         ov.addView(jnkieListBox);
 
         if (!AUTHOR_BUILD) {
-            wlReadTitle = sectionHeader("白名单（只读）▼");
-            wlReadTitle.setOnClickListener(v -> {
-                wlReadOpen = !wlReadOpen;
-                wlViewBox.setVisibility(wlReadOpen ? View.VISIBLE : View.GONE);
-                wlReadTitle.setText("白名单（只读）" + (wlReadOpen ? "▲" : "▼"));
-            });
-            ov.addView(wlReadTitle);
+            ov.addView(sectionHeader("白名单用户 / 黑名单用户"));
+            LinearLayout wlRow = new LinearLayout(this);
+            wlRow.setOrientation(LinearLayout.HORIZONTAL);
+            ov.addView(wlRow);
             wlViewBox = new LinearLayout(this);
             wlViewBox.setOrientation(LinearLayout.VERTICAL);
-            wlViewBox.setVisibility(View.GONE);
-            ov.addView(wlViewBox);
+            wlRow.addView(wlViewBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            blViewBox = new LinearLayout(this);
+            blViewBox.setOrientation(LinearLayout.VERTICAL);
+            wlRow.addView(blViewBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
 
         // ---- 日志（界面不显示，仅写入 logcat 便于排查）----
@@ -1891,10 +1892,13 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             boolean ok = false;
             org.json.JSONArray a = loadWhitelistNow();
+            String rbClean = rb.trim();
+            if (rbClean.startsWith("@")) rbClean = rbClean.substring(1);
             for (int i = 0; i < a.length(); i++) {
-                String v = a.optString(i, "").replace("@", "").trim();
+                String raw = a.optString(i, "").trim();
+                String v = raw.startsWith("@") ? raw.substring(1) : raw;
                 if (v.equalsIgnoreCase(em.trim())) { ok = true; break; }
-                if (!rb.isEmpty() && v.equalsIgnoreCase(rb.trim())) { ok = true; break; }
+                if (!rbClean.isEmpty() && v.equalsIgnoreCase(rbClean)) { ok = true; break; }
             }
             final boolean f = ok;
             runOnUiThread(() -> {
@@ -1904,25 +1908,72 @@ public class MainActivity extends Activity {
         }, "wl-check").start();
     }
 
-    /** 普通版：只读展示白名单（用户名 / 邮箱），不可编辑 */
+    /** 普通版：左栏白名单、右栏黑名单（不可编辑，一直显示不折叠） */
     private void loadWhitelistReadonly() {
-        if (wlViewBox == null) return;
+        if (wlViewBox == null || blViewBox == null) return;
         new Thread(() -> {
-            final org.json.JSONArray a = loadWhitelistNow();
-            runOnUiThread(() -> {
-                wlViewBox.removeAllViews();
-                if (a == null || a.length() == 0) {
-                    wlViewBox.addView(label("（白名单为空）", 12, 0xFF8A8496));
-                    return;
-                }
-                for (int i = 0; i < a.length(); i++) {
-                    String n = a.optString(i, "");
-                    if (n.isEmpty()) continue;
-                    boolean isMail = n.contains("@");
-                    wlViewBox.addView(label((isMail ? "✉ " : "👤 ") + n, 13, 0xFF2E7D32));
-                }
-            });
+            org.json.JSONObject j = fetchWhitelistJson();
+            final org.json.JSONArray a = j.optJSONArray("users");
+            final org.json.JSONArray bl = j.optJSONArray("blacklist");
+            runOnUiThread(() -> renderReadonlyLists(a, bl));
         }, "wl-view").start();
+    }
+
+    private void renderReadonlyLists(org.json.JSONArray a, org.json.JSONArray bl) {
+        wlViewBox.removeAllViews();
+        wlViewBox.addView(label("白名单", 13, 0xFF141318));
+        if (a == null || a.length() == 0) {
+            wlViewBox.addView(label("（空）", 12, 0xFF8A8496));
+        } else {
+            for (int i = 0; i < a.length(); i++) {
+                String n = a.optString(i, "");
+                if (n.isEmpty()) continue;
+                boolean isMail = n.contains("@");
+                wlViewBox.addView(label((isMail ? "✉ " : "👤 ") + n, 12, 0xFF2E7D32));
+            }
+        }
+
+        blViewBox.removeAllViews();
+        blViewBox.addView(label("黑名单", 13, 0xFFB3261E));
+        if (bl == null || bl.length() == 0) {
+            blViewBox.addView(label("（空）", 12, 0xFF8A8496));
+        } else {
+            for (int i = 0; i < bl.length(); i++) {
+                String n = bl.optString(i, "");
+                if (n.isEmpty()) continue;
+                blViewBox.addView(label("🚫 " + n, 12, 0xFFB3261E));
+            }
+        }
+
+        android.content.SharedPreferences sp = getSharedPreferences("state", MODE_PRIVATE);
+        String em = sp.getString("login_email", "");
+        String rb = sp.getString("roblox_user", "");
+        if (bl != null) {
+            for (int i = 0; i < bl.length(); i++) {
+                String raw = bl.optString(i, "").trim();
+                String v = raw.startsWith("@") ? raw.substring(1) : raw;
+                String rbClean = rb.trim();
+                if (rbClean.startsWith("@")) rbClean = rbClean.substring(1);
+                boolean hit = (!em.isEmpty() && raw.equalsIgnoreCase(em))
+                        || (!em.isEmpty() && v.equalsIgnoreCase(em))
+                        || (!rbClean.isEmpty() && v.equalsIgnoreCase(rbClean));
+                if (hit) { showBanDialog(raw, em, rbClean); break; }
+            }
+        }
+    }
+
+    private void showBanDialog(String entry, String email, String roblox) {
+        if (banDlgShowing || isFinishing()) return;
+        banDlgShowing = true;
+        String detail = "用户名：" + (roblox.isEmpty() ? "—" : roblox)
+                + "    邮箱：" + (email.isEmpty() ? "—" : email)
+                + "\n黑名单条目：" + entry;
+        new AlertDialog.Builder(this)
+                .setTitle("公告")
+                .setMessage("你已被拉入黑名单无法使用此软件\n\n" + detail)
+                .setCancelable(false)
+                .setPositiveButton("我知道了", (d, w) -> banDlgShowing = false)
+                .show();
     }
 
     private void startJnkieFlow() {
