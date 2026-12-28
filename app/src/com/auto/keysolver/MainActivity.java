@@ -2463,7 +2463,7 @@ public class MainActivity extends Activity {
         "if(liked){clk(liked,'liked it');return;}" +
         "if(O){clk(O,'Open');return;}" +
         "if(G){clk(G,'Get key');return;}" +
-        "},1500);" +
+        "},500);" +
         "})();";
 
     private class JnkieBridge {
@@ -2538,6 +2538,12 @@ public class MainActivity extends Activity {
     }
 
     private void renderReadonlyLists(org.json.JSONArray a, org.json.JSONArray bl) {
+        java.util.Set<String> blSet = new java.util.HashSet<>();
+        if (bl != null) for (int i = 0; i < bl.length(); i++) {
+            String x = bl.optString(i, "").trim().toLowerCase();
+            if (x.startsWith("@")) x = x.substring(1);
+            if (!x.isEmpty()) blSet.add(x);
+        }
         wlViewBox.removeAllViews();
         wlViewBox.addView(label("白名单", 13, 0xFF141318));
         if (a == null || a.length() == 0) {
@@ -2546,6 +2552,9 @@ public class MainActivity extends Activity {
             for (int i = 0; i < a.length(); i++) {
                 String n = a.optString(i, "");
                 if (n.isEmpty()) continue;
+                String nn = n.trim();
+                if (nn.startsWith("@")) nn = nn.substring(1);
+                if (blSet.contains(nn.toLowerCase())) continue;
                 boolean isMail = n.contains("@");
                 wlViewBox.addView(label((isMail ? "✉ " : "👤 ") + n, 12, 0xFF2E7D32));
             }
@@ -2582,7 +2591,13 @@ public class MainActivity extends Activity {
                 boolean hit = (!em.isEmpty() && raw.equalsIgnoreCase(em))
                         || (!em.isEmpty() && v.equalsIgnoreCase(em))
                         || (!rbClean.isEmpty() && v.equalsIgnoreCase(rbClean));
-                if (hit) { bannedNow = true; showBanDialog(raw, em, rbClean); break; }
+                if (hit) {
+                    bannedNow = true;
+                    sp.edit().putBoolean("logged_in", false).apply();
+                    if (loginPanel != null) showLoginPanel();
+                    showBanDialog(raw, em, rbClean);
+                    break;
+                }
             }
         }
     }
@@ -2723,9 +2738,9 @@ public class MainActivity extends Activity {
                                 value -> appendLog("[jnkie state] " + value));
                     }
                 } catch (Exception ignore) {}
-                try { jnkieHolder.postDelayed(this, 1500); } catch (Exception ignore) {}
+                try { jnkieHolder.postDelayed(this, 500); } catch (Exception ignore) {}
             }
-        }, 1500);
+        }, 500);
     }
 
     private void appendLog(String s) {
