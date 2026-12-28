@@ -321,6 +321,20 @@ public class MainActivity extends Activity {
         admTitle.setTypeface(Typeface.DEFAULT_BOLD);
         adm.addView(admTitle);
         adm.addView(label("查看卡密创建时间 / 使用人 / 删除卡密", 12, 0xFF7A7488));
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        adm.addView(searchRow);
+        final EditText adminSearch = new EditText(this);
+        adminSearch.setSingleLine(true);
+        adminSearch.setHint("搜索：用户名 / 卡密 / HWID / Discord ID");
+        searchRow.addView(adminSearch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button searchBtn = cardButton("搜索", 0xFF4B3FA8, 0xFFFFFFFF);
+        searchBtn.setOnClickListener(v -> adminSearchKeys(adminSearch.getText().toString().trim()));
+        searchRow.addView(searchBtn);
+
+        Button createKeyBtn = cardButton("＋ 创建卡密", 0xFFF1EDFF, 0xFF4B3FA8);
+        createKeyBtn.setOnClickListener(v -> showCreateKeyDialog());
+        adm.addView(createKeyBtn);
         Button refreshAdmin = cardButton("刷新卡密列表", 0xFF4B3FA8, 0xFFFFFFFF);
         refreshAdmin.setOnClickListener(v -> loadAdminKeys(adminPage));
         LinearLayout.LayoutParams arp = new LinearLayout.LayoutParams(
@@ -570,6 +584,128 @@ public class MainActivity extends Activity {
             del.setOnClickListener(v -> deleteAdminKey(kid, kv));
             btnRow.addView(del);
         }
+    }
+
+    private void adminSearchKeys(final String q) {
+        if (q == null || q.isEmpty()) { adminPage = 1; loadAdminKeys(1); return; }
+        toast("搜索中…");
+        new Thread(() -> {
+            try {
+                String enc = java.net.URLEncoder.encode(q, "UTF-8");
+                if (q.matches("[0-9a-fA-F]{64}")) {
+                    String out = adminHttp("GET", "https://api.jnkie.com/api/v2/keys?limit=100&hwid=" + enc, null);
+                    org.json.JSONObject j = new org.json.JSONObject(out);
+                    runOnUiThread(() -> renderAdminKeys(j.optJSONArray("keys"), j.optJSONObject("pagination")));
+                    return;
+                }
+                if (q.matches("[0-9a-fA-F-]{36}")) {
+                    String out = adminHttp("GET", "https://api.jnkie.com/api/v2/keys?limit=100&key=" + enc, null);
+                    org.json.JSONObject j = new org.json.JSONObject(out);
+                    runOnUiThread(() -> renderAdminKeys(j.optJSONArray("keys"), j.optJSONObject("pagination")));
+                    return;
+                }
+                if (q.matches("[0-9]{5,20}")) {
+                    String out = adminHttp("GET", "https://api.jnkie.com/api/v2/keys?limit=100&discord_id=" + enc, null);
+                    org.json.JSONObject j = new org.json.JSONObject(out);
+                    runOnUiThread(() -> renderAdminKeys(j.optJSONArray("keys"), j.optJSONObject("pagination")));
+                    return;
+                }
+                // 用户名：翻页抓取全部再过滤
+                org.json.JSONArray all = new org.json.JSONArray();
+                String lq = q.toLowerCase();
+                for (int p = 1; p <= 10; p++) {
+                    String out = adminHttp("GET", "https://api.jnkie.com/api/v2/keys?limit=100&page=" + p, null);
+                    org.json.JSONObject j = new org.json.JSONObject(out);
+                    org.json.JSONArray a = j.optJSONArray("keys");
+                    if (a == null) break;
+                    for (int i = 0; i < a.length(); i++) {
+                        org.json.JSONObject o = a.optJSONObject(i);
+                        if (o == null) continue;
+                        String un = o.optString("roblox_username", "");
+                        String dg = o.optString("discord_id", "");
+                        String kv = o.optString("key_value", "");
+                        if (un.toLowerCase().contains(lq) || dg.contains(q) || kv.startsWith(q)) all.put(o);
+                    }
+                    org.json.JSONObject pg = j.optJSONObject("pagination");
+                    if (pg == null || pg.optInt("page") >= pg.optInt("totalPages")) break;
+                }
+                final org.json.JSONArray res = all;
+                runOnUiThread(() -> renderAdminKeys(res, null));
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("搜索失败：" + e.getMessage()));
+            }
+        }, "admin-search").start();
+    }
+
+    private void showCreateKeyDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        box.addView(label("服务：重型钓鱼 #82247  ·  provider 21887", 12, 0xFF7A7488));
+
+        final EditText cnt = new EditText(this);
+        cnt.setHint("数量 1-100");
+        cnt.setText("1");
+        box.addView(cnt);
+
+        final android.widget.Switch never = new android.widget.Switch(this);
+        never.setText("永不过期");
+        box.addView(never);
+
+        final EditText days = new EditText(this); days.setHint("天"); days.setText("0");
+        final EditText hours = new EditText(this); hours.setHint("小时"); hours.setText("1");
+        final EditText mins = new EditText(this); mins.setHint("分钟"); mins.setText("0");
+        box.addView(days); box.addView(hours); box.addView(mins);
+
+        final EditText name = new EditText(this); name.setHint("名称/备注（可选）"); box.addView(name);
+
+        final android.widget.Switch prem = new android.widget.Switch(this); prem.setText("高级密钥"); box.addView(prem);
+
+        new AlertDialog.Builder(this)
+                .setTitle("创建卡密")
+                .setView(box)
+                .setPositiveButton("创建", (d, w) -> {
+                    int amount = parseIntSafe(cnt.getText().toString(), 1);
+                    if (amount < 1) amount = 1;
+                    if (amount > 100) amount = 100;
+                    int validity;
+                    if (never.isChecked()) validity = 0;
+                    else validity = parseIntSafe(days.getText().toString(), 0) * 1440
+                            + parseIntSafe(hours.getText().toString(), 0) * 60
+                            + parseIntSafe(mins.getText().toString(), 0);
+                    if (!never.isChecked() && validity <= 0) validity = 60;
+                    doCreateKeys(amount, validity, name.getText().toString().trim(), prem.isChecked());
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static int parseIntSafe(String s, int def) {
+        try { return Integer.parseInt(s.trim()); } catch (Exception e) { return def; }
+    }
+
+    private void doCreateKeys(final int amount, final int validityMinutes, final String keyName, final boolean premium) {
+        toast("正在创建…");
+        new Thread(() -> {
+            try {
+                StringBuilder body = new StringBuilder();
+                body.append("{\"provider_id\":21887,\"service_id\":82247,\"amount\":").append(amount);
+                body.append(",\"validity_minutes\":").append(validityMinutes);
+                if (keyName != null && !keyName.isEmpty())
+                    body.append(",\"key_name\":\"").append(keyName.replace("\\", "\\\\").replace("\"", "\\\"")).append("\"");
+                if (premium) body.append(",\"is_premium\":true");
+                body.append("}");
+                adminHttp("POST", "https://api.jnkie.com/api/v2/keys/batch", body.toString());
+                runOnUiThread(() -> {
+                    toast("已创建 " + amount + " 张卡密");
+                    adminPage = 1;
+                    loadAdminKeys(1);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("创建失败：" + e.getMessage()));
+            }
+        }, "admin-create").start();
     }
 
     private void deleteAdminKey(final long id, final String kv) {
