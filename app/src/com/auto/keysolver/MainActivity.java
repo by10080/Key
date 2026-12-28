@@ -75,6 +75,8 @@ public class MainActivity extends Activity {
     private static long ghBlockedUntil = 0;
     private static android.content.Context appCtx = null;
     private static long jnkieChallengeReloadAt = 0;
+    private WebView jnkieWeb;
+    private AlertDialog challengeDlg;
     private static String annEtag = null;
     private static org.json.JSONObject annCache = null;
     private boolean annDlgShowing = false;
@@ -2665,6 +2667,31 @@ public class MainActivity extends Activity {
         }, "rb-resolve").start();
     }
 
+    private void showChallengeDialog(final WebView w) {
+        if (challengeDlg != null && challengeDlg.isShowing()) return;
+        try {
+            if (w.getParent() instanceof ViewGroup) ((ViewGroup) w.getParent()).removeView(w);
+            FrameLayout box = new FrameLayout(this);
+            int h = getResources().getDisplayMetrics().heightPixels * 6 / 10;
+            box.addView(w, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h));
+            challengeDlg = new AlertDialog.Builder(this)
+                    .setTitle("请完成 Cloudflare 验证（勾选“确认您是真人”）")
+                    .setView(box)
+                    .setPositiveButton("完成，继续获取", null)
+                    .setOnDismissListener(d -> {
+                        try {
+                            if (w.getParent() instanceof ViewGroup) ((ViewGroup) w.getParent()).removeView(w);
+                            if (jnkieHolder != null) jnkieHolder.addView(w, new FrameLayout.LayoutParams(1, 1));
+                        } catch (Exception ignore) {}
+                        challengeDlg = null;
+                    })
+                    .show();
+            appendLog("[jnkie] CF 挑战页：已弹出校验窗口，请手动点选验证");
+        } catch (Exception e) {
+            appendLog("[jnkie] 弹校验窗口失败：" + e);
+        }
+    }
+
     private void startJnkieFlow() {
         if (jnkieHolder == null) return;
         jnkieHolder.removeAllViews();
@@ -2742,6 +2769,7 @@ public class MainActivity extends Activity {
         });
         wv.loadUrl("https://jnkie.com/overview/tikcet");
         jnkieHolder.addView(wv, new FrameLayout.LayoutParams(1, 1));
+        jnkieWeb = wv;
         toast("正在后台获取卡密，请稍候…");
         appendLog("[jnkie] 开始后台获取卡密");
         jnkieHolder.postDelayed(new Runnable() {
@@ -2749,10 +2777,11 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 try {
-                    if (jnkieHolder == null || jnkieHolder.getChildCount() == 0) return;
-                    WebView w = (WebView) jnkieHolder.getChildAt(0);
+                    WebView w = jnkieWeb;
+                    if (w == null) return;
                     String t = w.getTitle();
                     if (t != null && (t.contains("请稍候") || t.contains("請稍候") || t.contains("Checking your browser"))) {
+                        showChallengeDialog(w);
                         if (System.currentTimeMillis() - jnkieChallengeReloadAt > 90000) {
                             jnkieChallengeReloadAt = System.currentTimeMillis();
                             appendLog("[jnkie] CF 挑战页卡住，reload 重试");
@@ -2760,6 +2789,9 @@ public class MainActivity extends Activity {
                         }
                         try { jnkieHolder.postDelayed(this, 1500); } catch (Exception ignore) {}
                         return;
+                    }
+                    if (challengeDlg != null && challengeDlg.isShowing()) {
+                        try { challengeDlg.dismiss(); } catch (Exception ignore) {}
                     }
                     String u = w.getUrl();
                     if (u == null || u.startsWith("about:")) {
