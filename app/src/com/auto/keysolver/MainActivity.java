@@ -690,6 +690,9 @@ public class MainActivity extends Activity {
         Button wlAddBtn = cardButton("批量添加", 0xFF4B3FA8, 0xFFFFFFFF);
         wlAddBtn.setOnClickListener(v -> addWhitelistBatch(wlInput.getText().toString()));
         wlRow.addView(wlAddBtn);
+        Button wlImportBtn = cardButton("导入TXT", 0xFFF1EDFF, 0xFF4B3FA8);
+        wlImportBtn.setOnClickListener(v -> pickWhitelistFile());
+        wlRow.addView(wlImportBtn);
         whiteListBox = new LinearLayout(this);
         whiteListBox.setOrientation(LinearLayout.VERTICAL);
         whiteListBox.setVisibility(View.GONE);
@@ -915,9 +918,12 @@ public class MainActivity extends Activity {
         final String em = loginEmailEt.getText().toString().trim();
         final String c = loginCodeEt.getText().toString().trim();
         long t = p.getLong("login_code_time", 0);
-        if (!em.equalsIgnoreCase(p.getString("login_email", ""))) { toast("邮箱不匹配"); return; }
+        if (!em.contains("@")) { toast("请输入正确的邮箱"); return; }
+        String savedCode = p.getString("login_code", "");
+        if (savedCode.isEmpty()) { toast("请先点「发送验证码」"); return; }
+        if (c.isEmpty()) { toast("请输入邮件里的验证码"); return; }
+        if (!c.equals(savedCode)) { toast("验证码错误"); return; }
         if (System.currentTimeMillis() - t > 300000) { toast("验证码已过期，请重新发送"); return; }
-        if (!c.equals(p.getString("login_code", ""))) { toast("验证码错误"); return; }
         new Thread(() -> {
             boolean blocked = emailBlacklisted(em);
             runOnUiThread(() -> {
@@ -1430,6 +1436,40 @@ public class MainActivity extends Activity {
         }, "wl-load").start();
     }
 
+    private void pickWhitelistFile() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("text/*");
+            startActivityForResult(i, 1001);
+        } catch (Exception e) {
+            toast("无法打开文件选择器：" + e.getMessage());
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 1001 && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            new Thread(() -> {
+                try {
+                    java.io.InputStream in = getContentResolver().openInputStream(uri);
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while (in != null && (n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                    if (in != null) in.close();
+                    String text = new String(bo.toByteArray(), "UTF-8");
+                    runOnUiThread(() -> toast("已读取文件，正在导入…"));
+                    addWhitelistBatch(text);
+                } catch (Exception e) {
+                    runOnUiThread(() -> toast("读取文件失败：" + e.getMessage()));
+                }
+            }, "wl-file").start();
+        }
+    }
+
     /** 批量添加白名单：多行文本，一次写盘（1 次 PUT） */
     private void addWhitelistBatch(final String text) {
         if (text == null || text.trim().isEmpty()) return;
@@ -1447,8 +1487,10 @@ public class MainActivity extends Activity {
                 }
                 int added = 0;
                 for (String ln : text.split("\\n")) {
-                    String t = ln.trim();
+                    String t = ln.replace("\uFEFF", "").trim();
+                    t = t.replaceAll("^\\s*\\d+\\s*[\\.\\u3001\\)]\\s*", "").trim();
                     if (t.startsWith("@")) t = t.substring(1);
+                    t = t.replace(",", "").replace("，", "").trim();
                     if (t.isEmpty()) continue;
                     if (seen.contains(t.toLowerCase())) continue;
                     newUsers.put(t);
