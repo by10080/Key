@@ -22,6 +22,11 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.TimePicker;
 import android.widget.Toast;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.content.ClipboardManager;
+import android.content.ClipData;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
@@ -37,6 +42,7 @@ public class MainActivity extends Activity {
     private TextView statusView;
     private TextView validityView;
     private TextView logView;
+    private LinearLayout userListBox;
     private Switch dailySwitch;
     private boolean solving = false;
     private boolean checking = false;
@@ -47,6 +53,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         buildUi();
+        rebuildUserList();
         refreshStatus();
         ensurePermissions();
     }
@@ -123,6 +130,28 @@ public class MainActivity extends Activity {
         groupBtn.setText("加群 977376529（重型钓鱼脚本）");
         groupBtn.setOnClickListener(v -> openGroupLink());
         root.addView(groupBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button addUserBtn = new Button(this);
+        addUserBtn.setText("添加用户 HWID（多用户）");
+        addUserBtn.setOnClickListener(v -> showAddUserDialog());
+        root.addView(addUserBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button allUserBtn = new Button(this);
+        allUserBtn.setText("全部续期（多用户列表）");
+        allUserBtn.setOnClickListener(v -> startRefreshAllUsers());
+        root.addView(allUserBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        userListBox = new LinearLayout(this);
+        userListBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(userListBox);
+
+        Button jnkieBtn = new Button(this);
+        jnkieBtn.setText("重型钓鱼卡密（jnkie 自动获取）");
+        jnkieBtn.setOnClickListener(v -> openJnkieDialog());
+        root.addView(jnkieBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         logView = new TextView(this);
@@ -383,6 +412,170 @@ public class MainActivity extends Activity {
             toast("无法打开链接：" + e.getMessage());
         }
     }
+
+    // ------------------------------------------------------------------
+    // 多用户 HWID 列表
+    // ------------------------------------------------------------------
+
+    private void rebuildUserList() {
+        if (userListBox == null) return;
+        userListBox.removeAllViews();
+        java.util.List<HwidList.Item> list = HwidList.load(this);
+        if (list.isEmpty()) {
+            TextView tv = new TextView(this);
+            tv.setText("（多用户列表为空：点「添加用户 HWID」）");
+            tv.setTextSize(12);
+            userListBox.addView(tv);
+            return;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            final int idx = i;
+            final HwidList.Item it = list.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            TextView tv = new TextView(this);
+            long rem = it.remainingNow();
+            String st = it.key.isEmpty() ? "未续期" : ("卡密 " + it.key + "  剩余 " + (rem < 0 ? "未知" : (rem / 60) + "小时" + (rem % 60) + "分"));
+            tv.setText((i + 1) + ". " + HwidList.shortHwid(it.hwid) + "\n" + st);
+            tv.setTextSize(12);
+            tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(tv);
+
+            Button b = new Button(this);
+            b.setText("续期");
+            b.setOnClickListener(v -> startRefreshUser(idx));
+            row.addView(b);
+
+            Button del = new Button(this);
+            del.setText("删");
+            del.setOnClickListener(v -> {
+                HwidList.removeAt(this, idx);
+                rebuildUserList();
+            });
+            row.addView(del);
+            userListBox.addView(row);
+        }
+    }
+
+    private void showAddUserDialog() {
+        EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setHint("输入对方 HWID（64 位十六进制）");
+        new AlertDialog.Builder(this)
+                .setTitle("添加用户 HWID")
+                .setView(et)
+                .setPositiveButton("添加", (d, w) -> {
+                    String v = et.getText().toString().trim().toLowerCase(Locale.US).replaceAll("[^0-9a-f]", "");
+                    if (HwidList.add(this, v)) {
+                        toast("已添加");
+                        rebuildUserList();
+                    } else {
+                        toast("HWID 无效或已存在（需要 64 位十六进制）");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void startRefreshUser(final int index) {
+        final java.util.List<HwidList.Item> list = HwidList.load(this);
+        if (index < 0 || index >= list.size()) return;
+        final String hwid = list.get(index).hwid;
+        toast("正在续期…");
+        new Thread(() -> {
+            try {
+                String key = KeyRunner.refreshUser(hwid, s -> appendLog(s));
+                long ml = -1;
+                try { Solver.SessionInfo si = Solver.sessionStatus(hwid, s -> { }); if (si != null) ml = si.minutesLeft; } catch (Exception ignore) {}
+                HwidList.update(this, index, key, ml);
+            } catch (Exception e) {
+                appendLog("[-] " + e.getMessage());
+            }
+            runOnUiThread(this::rebuildUserList);
+        }, "user-solve").start();
+    }
+
+    private void startRefreshAllUsers() {
+        toast("正在批量续期…");
+        new Thread(() -> {
+            KeyRunner.refreshAllUsers(this, s -> appendLog(s));
+            runOnUiThread(this::rebuildUserList);
+        }, "user-solve-all").start();
+    }
+
+    // ------------------------------------------------------------------
+    // 重型钓鱼卡密（jnkie.com）自动获取：WebView 内自动点 Open / Get key
+    // ------------------------------------------------------------------
+
+    private static final String JNKIE_JS =
+        "(function(){" +
+        "if(window.__jnk)return;window.__jnk=true;" +
+        "try{window.open=function(u){try{if(window.AndroidJnkie)AndroidJnkie.log('open '+u);}catch(e){}return null;};}catch(e){}" +
+        "try{var of=window.fetch;window.fetch=function(){" +
+        "var p=of.apply(this,arguments);" +
+        "try{p.then(function(r){try{r.clone().text().then(function(t){" +
+        "if(t&&t.indexOf('\"key\"')>=0){try{var j=JSON.parse(t);var k=j&&(j.key||(j.data&&j.data.key));" +
+        "if(k&&typeof k==='string'&&k.length>8){if(window.AndroidJnkie)AndroidJnkie.onKey(k);}}catch(e){}}" +
+        "});}catch(e){}});}catch(e){}" +
+        "return p;};}catch(e){}" +
+        "if(window.__jnkTimer)clearInterval(window.__jnkTimer);" +
+        "window.__jnkTimer=setInterval(function(){" +
+        "var bs=document.querySelectorAll('button');" +
+        "for(var i=0;i<bs.length;i++){var b=bs[i];var tx=(b.textContent||'').trim();if(b.disabled)continue;" +
+        "if((tx==='Open'||tx==='Get key')&&!b.__jnkClicked){b.__jnkClicked=true;try{b.click();}catch(e){}}}" +
+        "},1500);" +
+        "})();";
+
+    private class JnkieBridge {
+        @JavascriptInterface
+        public void onKey(final String key) {
+            runOnUiThread(() -> {
+                appendLog("[jnkie] 已获取卡密：" + key);
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(ClipData.newPlainText("jnkie", key));
+                } catch (Exception ignore) {}
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("重型钓鱼卡密（已复制）")
+                        .setMessage(key)
+                        .setPositiveButton("好", null)
+                        .show();
+            });
+        }
+
+        @JavascriptInterface
+        public void log(String s) {
+            appendLog("[jnkie] " + s);
+        }
+    }
+
+    private void openJnkieDialog() {
+        WebView wv = new WebView(this);
+        wv.getSettings().setJavaScriptEnabled(true);
+        wv.getSettings().setDomStorageEnabled(true);
+        wv.getSettings().setDatabaseEnabled(true);
+        wv.addJavascriptInterface(new JnkieBridge(), "AndroidJnkie");
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                view.evaluateJavascript(JNKIE_JS, null);
+            }
+        });
+        wv.loadUrl("https://jnkie.com/overview/tikcet");
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("重型钓鱼卡密（jnkie）")
+                .setView(wv)
+                .setNegativeButton("关闭", null)
+                .create();
+        dlg.show();
+        try {
+            android.view.WindowManager.LayoutParams lp = dlg.getWindow().getAttributes();
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = (int) (getResources().getDisplayMetrics().heightPixels * 0.78);
+            dlg.getWindow().setAttributes(lp);
+        } catch (Exception ignore) {}
+    }
+
 
     private void appendLog(String s) {
         runOnUiThread(() -> {
