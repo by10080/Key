@@ -68,6 +68,7 @@ public class MainActivity extends Activity {
     private boolean banDlgShowing = false;
     private boolean bannedNow = false;
     private TextView userLine;
+    private TextView usEmailTv, usRobloxTv;
     private TextView wlTitle, blTitle, wlReadTitle;
     private int wlCount = 0, blCount = 0;
     private boolean wlOpen = false, blOpen = false, wlReadOpen = false;
@@ -360,6 +361,29 @@ public class MainActivity extends Activity {
             toast(on ? "已开启到期自动续期" : "已关闭到期自动续期");
         });
         cfg.addView(expirySwitch);
+
+        if (!AUTHOR_BUILD) {
+            cfg.addView(sectionHeader("用户设置"));
+            usEmailTv = label("", 13, 0xFF141318);
+            usRobloxTv = label("", 13, 0xFF141318);
+            cfg.addView(usEmailTv);
+            cfg.addView(usRobloxTv);
+            final EditText rbEdit = new EditText(this);
+            rbEdit.setSingleLine(true);
+            rbEdit.setHint("Roblox 用户名（改完自动解析显示名）");
+            cfg.addView(rbEdit);
+            addAction(cfg, "保存 Roblox 用户名", 0xFFF1EDFF, 0xFF4B3FA8, v -> {
+                String n = rbEdit.getText().toString().trim().replace("@", "");
+                if (n.isEmpty()) { toast("请输入 Roblox 用户名"); return; }
+                getSharedPreferences("state", MODE_PRIVATE).edit().putString("roblox_user", n).apply();
+                resolveRoblox(n);
+                toast("已保存，正在解析 Roblox 名字…");
+            });
+            addAction(cfg, "退出登录", 0xFFFFEDEA, 0xFFB3261E, v -> {
+                getSharedPreferences("state", MODE_PRIVATE).edit().putBoolean("logged_in", false).apply();
+                showLoginDialog();
+            });
+        }
 
         cfg.addView(sectionHeader("操作"));
         addAction(cfg, "立即续期", 0xFF4B3FA8, 0xFFFFFFFF, v -> startSolve());
@@ -2029,6 +2053,16 @@ public class MainActivity extends Activity {
         }, "wl-view").start();
     }
 
+    private void refreshUserSettings() {
+        if (usEmailTv == null || usRobloxTv == null) return;
+        android.content.SharedPreferences sp = getSharedPreferences("state", MODE_PRIVATE);
+        String em = sp.getString("login_email", "");
+        String rb = sp.getString("roblox_user", "");
+        String disp = sp.getString("roblox_display", "");
+        usEmailTv.setText("账号（QQ 邮箱）：" + (em.isEmpty() ? "未登录" : em));
+        usRobloxTv.setText("Roblox：" + (rb.isEmpty() ? "未填写" : (rb + (disp.isEmpty() ? "" : "（显示名：" + disp + "）"))));
+    }
+
     private void renderReadonlyLists(org.json.JSONArray a, org.json.JSONArray bl) {
         wlViewBox.removeAllViews();
         wlViewBox.addView(label("白名单", 13, 0xFF141318));
@@ -2063,6 +2097,7 @@ public class MainActivity extends Activity {
             userLine.setText("👤 " + (rb.isEmpty() ? "未填 Roblox 用户名" : (rb + (disp.isEmpty() ? "" : "（" + disp + "）")))
                     + "    ✉ " + em);
         }
+        refreshUserSettings();
         bannedNow = false;
         if (bl != null) {
             for (int i = 0; i < bl.length(); i++) {
