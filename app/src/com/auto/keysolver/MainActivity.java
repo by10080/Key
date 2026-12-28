@@ -176,29 +176,44 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void putRepoFileRetry(String path, String jsonText, String message) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 4; attempt++) {
+            try {
+                String content = android.util.Base64.encodeToString(jsonText.getBytes("UTF-8"), android.util.Base64.NO_WRAP);
+                String sha = null;
+                try {
+                    String cur = ghGet("https://api.github.com/repos/by10080/Key/contents/" + path);
+                    sha = new org.json.JSONObject(cur).optString("sha", null);
+                } catch (Exception ignore) {}
+                org.json.JSONObject put = new org.json.JSONObject();
+                put.put("message", message);
+                put.put("content", content);
+                put.put("branch", "main");
+                if (sha != null && !sha.isEmpty()) put.put("sha", sha);
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                        new java.net.URL("https://api.github.com/repos/by10080/Key/contents/" + path).openConnection();
+                c.setRequestMethod("PUT");
+                c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                c.setRequestProperty("Content-Type", "application/json");
+                c.setDoOutput(true);
+                c.getOutputStream().write(put.toString().getBytes("UTF-8"));
+                int code = c.getResponseCode();
+                if (code < 400) { annEtag = null; wlEtag = null; return; }
+                last = new Exception("GitHub HTTP " + code);
+                if (code != 409 && code != 422) break;
+                Thread.sleep(600 + attempt * 400);
+            } catch (Exception e) {
+                last = e;
+                try { Thread.sleep(400); } catch (Exception ignore) {}
+            }
+        }
+        throw (last != null ? last : new Exception("put failed"));
+    }
+
     private void putRepoFile(String path, String jsonText, String message) throws Exception {
-        String content = android.util.Base64.encodeToString(jsonText.getBytes("UTF-8"), android.util.Base64.NO_WRAP);
-        String sha = null;
-        try {
-            String cur = ghGet("https://api.github.com/repos/by10080/Key/contents/" + path);
-            sha = new org.json.JSONObject(cur).optString("sha", null);
-        } catch (Exception ignore) {}
-        org.json.JSONObject put = new org.json.JSONObject();
-        put.put("message", message);
-        put.put("content", content);
-        put.put("branch", "main");
-        if (sha != null && !sha.isEmpty()) put.put("sha", sha);
-        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
-                new java.net.URL("https://api.github.com/repos/by10080/Key/contents/" + path).openConnection();
-        c.setRequestMethod("PUT");
-        c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
-        c.setRequestProperty("Accept", "application/vnd.github+json");
-        c.setRequestProperty("Content-Type", "application/json");
-        c.setDoOutput(true);
-        c.getOutputStream().write(put.toString().getBytes("UTF-8"));
-        int code = c.getResponseCode();
-        if (code >= 400) throw new Exception("GitHub HTTP " + code);
-        annEtag = null;
+        putRepoFileRetry(path, jsonText, message);
     }
 
     private void publishAnnouncement(final String text) {
@@ -1230,64 +1245,16 @@ public class MainActivity extends Activity {
         org.json.JSONObject body = new org.json.JSONObject();
         body.put("users", users);
         body.put("blacklist", bl);
-        String content = android.util.Base64.encodeToString(
-                body.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
-        String sha = null;
-        try {
-            String cur = ghGet("https://api.github.com/repos/by10080/Key/contents/whitelist.json");
-            sha = new org.json.JSONObject(cur).optString("sha", null);
-        } catch (Exception ignore) {}
-        org.json.JSONObject put = new org.json.JSONObject();
-        put.put("message", "更新白名单/黑名单");
-        put.put("content", content);
-        put.put("branch", "main");
-        if (sha != null && !sha.isEmpty()) put.put("sha", sha);
-        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
-                new java.net.URL("https://api.github.com/repos/by10080/Key/contents/whitelist.json").openConnection();
-        c.setRequestMethod("PUT");
-        c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
-        c.setRequestProperty("Accept", "application/vnd.github+json");
-        c.setRequestProperty("Content-Type", "application/json");
-        c.setDoOutput(true);
-        c.getOutputStream().write(put.toString().getBytes("UTF-8"));
-        int code = c.getResponseCode();
-        if (code >= 400) throw new Exception("GitHub HTTP " + code);
-        wlEtag = null;
+        putRepoFileRetry("whitelist.json", body.toString(), "更新白名单/黑名单");
     }
 
     private void saveWhitelist(org.json.JSONArray users) throws Exception {
-        org.json.JSONObject body = new org.json.JSONObject();
         org.json.JSONArray bl = new org.json.JSONArray();
         try {
-            String cur0 = fetchWhitelistJson().toString();
-            org.json.JSONArray b0 = new org.json.JSONObject(cur0).optJSONArray("blacklist");
+            org.json.JSONArray b0 = fetchWhitelistJson().optJSONArray("blacklist");
             if (b0 != null) bl = b0;
         } catch (Exception ignore) {}
-        body.put("users", users);
-        body.put("blacklist", bl);
-        String content = android.util.Base64.encodeToString(
-                body.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
-        String sha = null;
-        try {
-            String cur = ghGet("https://api.github.com/repos/by10080/Key/contents/whitelist.json");
-            sha = new org.json.JSONObject(cur).optString("sha", null);
-        } catch (Exception ignore) {}
-        org.json.JSONObject put = new org.json.JSONObject();
-        put.put("message", "更新白名单");
-        put.put("content", content);
-        put.put("branch", "main");
-        if (sha != null && !sha.isEmpty()) put.put("sha", sha);
-        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
-                new java.net.URL("https://api.github.com/repos/by10080/Key/contents/whitelist.json").openConnection();
-        c.setRequestMethod("PUT");
-        c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
-        c.setRequestProperty("Accept", "application/vnd.github+json");
-        c.setRequestProperty("Content-Type", "application/json");
-        c.setDoOutput(true);
-        c.getOutputStream().write(put.toString().getBytes("UTF-8"));
-        int code = c.getResponseCode();
-        if (code >= 400) throw new Exception("GitHub HTTP " + code);
-        wlEtag = null;
+        putWhitelistFile(users, bl);
     }
 
     private void loadWhitelist() {
@@ -1435,32 +1402,7 @@ public class MainActivity extends Activity {
 
     private void saveBlacklist(org.json.JSONArray bl) throws Exception {
         org.json.JSONArray users = loadWhitelistNow();
-        org.json.JSONObject body = new org.json.JSONObject();
-        body.put("users", users);
-        body.put("blacklist", bl);
-        String content = android.util.Base64.encodeToString(
-                body.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
-        String sha = null;
-        try {
-            String cur = ghGet("https://api.github.com/repos/by10080/Key/contents/whitelist.json");
-            sha = new org.json.JSONObject(cur).optString("sha", null);
-        } catch (Exception ignore) {}
-        org.json.JSONObject put = new org.json.JSONObject();
-        put.put("message", "更新黑名单");
-        put.put("content", content);
-        put.put("branch", "main");
-        if (sha != null && !sha.isEmpty()) put.put("sha", sha);
-        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
-                new java.net.URL("https://api.github.com/repos/by10080/Key/contents/whitelist.json").openConnection();
-        c.setRequestMethod("PUT");
-        c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
-        c.setRequestProperty("Accept", "application/vnd.github+json");
-        c.setRequestProperty("Content-Type", "application/json");
-        c.setDoOutput(true);
-        c.getOutputStream().write(put.toString().getBytes("UTF-8"));
-        int code = c.getResponseCode();
-        if (code >= 400) throw new Exception("GitHub HTTP " + code);
-        wlEtag = null;
+        putWhitelistFile(users, bl);
     }
 
     // ------------------------- QQ 邮箱 SMTP 发验证码 -------------------------
