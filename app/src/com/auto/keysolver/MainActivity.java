@@ -64,6 +64,9 @@ public class MainActivity extends Activity {
     private LinearLayout whiteListBox;
     private LinearLayout blackListBox;
     private LinearLayout wlViewBox;
+    private final android.os.Handler wlPoll = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static String wlEtag = null;
+    private static org.json.JSONObject wlJsonCache = null;
     private static final String SMTP_HOST = "smtp.qq.com";
     private static final String SMTP_USER = "[SMTP_USER]";   // 发件 QQ 邮箱（需要你填）
     private static final String SMTP_AUTH = "[SMTP_AUTH]";   // QQ 邮箱 SMTP 授权码（需要你填）
@@ -91,10 +94,27 @@ public class MainActivity extends Activity {
         ensurePermissions();
         if (!AUTHOR_BUILD) {
             loadWhitelistReadonly();
+            startWhitelistPolling();
             if (!getSharedPreferences("state", MODE_PRIVATE).getBoolean("logged_in", false)) {
                 showLoginDialog();
             }
         }
+    }
+
+    private void startWhitelistPolling() {
+        wlPoll.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                loadWhitelistReadonly();
+                wlPoll.postDelayed(this, 4000);
+            }
+        }, 4000);
+    }
+
+    @Override
+    protected void onDestroy() {
+        wlPoll.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 
     @Override
@@ -501,7 +521,7 @@ public class MainActivity extends Activity {
         if (arr == null) return;
         org.json.JSONArray bl = null;
         try {
-            String wl = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
+            String wl = fetchWhitelistJson().toString();
             bl = new org.json.JSONObject(wl).optJSONArray("blacklist");
         } catch (Exception ignore) {}
         if (bl == null) return;
@@ -812,21 +832,71 @@ public class MainActivity extends Activity {
         return s;
     }
 
+    /** 走 GitHub Contents API 读 whitelist.json：不走 raw CDN（raw 有 ~5 分钟缓存，会读到旧名单） */
+    private static org.json.JSONObject fetchWhitelistJson() {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                    "https://api.github.com/repos/by10080/Key/contents/whitelist.json").openConnection();
+            c.setRequestProperty("Accept", "application/vnd.github+json");
+            c.setRequestProperty("User-Agent", "xs-app");
+            if (wlEtag != null) c.setRequestProperty("If-None-Match", wlEtag);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(20000);
+            int code = c.getResponseCode();
+            if (code == 304 && wlJsonCache != null) return wlJsonCache;
+            java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            if (in != null) while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            if (in != null) in.close();
+            if (code >= 400) return wlJsonCache != null ? wlJsonCache : new org.json.JSONObject();
+            String et = c.getHeaderField("ETag");
+            if (et != null) wlEtag = et;
+            org.json.JSONObject meta = new org.json.JSONObject(new String(bo.toByteArray(), "UTF-8"));
+            String b64 = meta.optString("content", "").replace("\n", "").replace("\r", "");
+            String raw = new String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), "UTF-8");
+            org.json.JSONObject out = new org.json.JSONObject(raw);
+            wlJsonCache = out;
+            return out;
+        } catch (Exception e) {
+            return wlJsonCache != null ? wlJsonCache : new org.json.JSONObject();
+        }
+    }
+
     private org.json.JSONArray loadWhitelistNow() {
         try {
-            String out = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
-            org.json.JSONArray a = new org.json.JSONObject(out).optJSONArray("users");
+            org.json.JSONArray a = fetchWhitelistJson().optJSONArray("users");
             return a == null ? new org.json.JSONArray() : a;
         } catch (Exception e) {
             return new org.json.JSONArray();
         }
     }
 
+    private String ghGet(String url) throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
+        c.setRequestProperty("Accept", "application/vnd.github+json");
+        c.setRequestProperty("User-Agent", "dsh-push");
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(20000);
+        int code = c.getResponseCode();
+        java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        if (in != null) while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+        if (in != null) in.close();
+        String s = new String(bo.toByteArray(), "UTF-8");
+        if (code >= 400) throw new Exception("GitHub HTTP " + code + " " + s);
+        return s;
+    }
+
     private void saveWhitelist(org.json.JSONArray users) throws Exception {
         org.json.JSONObject body = new org.json.JSONObject();
         org.json.JSONArray bl = new org.json.JSONArray();
         try {
-            String cur0 = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
+            String cur0 = fetchWhitelistJson().toString();
             org.json.JSONArray b0 = new org.json.JSONObject(cur0).optJSONArray("blacklist");
             if (b0 != null) bl = b0;
         } catch (Exception ignore) {}
@@ -836,7 +906,7 @@ public class MainActivity extends Activity {
                 body.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
         String sha = null;
         try {
-            String cur = adminHttp("GET", "https://api.github.com/repos/by10080/Key/contents/whitelist.json", null);
+            String cur = ghGet("https://api.github.com/repos/by10080/Key/contents/whitelist.json");
             sha = new org.json.JSONObject(cur).optString("sha", null);
         } catch (Exception ignore) {}
         org.json.JSONObject put = new org.json.JSONObject();
@@ -854,6 +924,7 @@ public class MainActivity extends Activity {
         c.getOutputStream().write(put.toString().getBytes("UTF-8"));
         int code = c.getResponseCode();
         if (code >= 400) throw new Exception("GitHub HTTP " + code);
+        wlEtag = null;
     }
 
     private void loadWhitelist() {
@@ -861,7 +932,7 @@ public class MainActivity extends Activity {
             final org.json.JSONArray a = loadWhitelistNow();
             runOnUiThread(() -> renderWhitelist(a));
             try {
-                String out = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
+                String out = fetchWhitelistJson().toString();
                 final org.json.JSONArray bl = new org.json.JSONObject(out).optJSONArray("blacklist");
                 runOnUiThread(() -> renderBlacklist(bl == null ? new org.json.JSONArray() : bl));
             } catch (Exception e) {
@@ -899,7 +970,7 @@ public class MainActivity extends Activity {
             try {
                 org.json.JSONArray bl = new org.json.JSONArray();
                 try {
-                    String cur = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
+                    String cur = fetchWhitelistJson().toString();
                     org.json.JSONArray b = new org.json.JSONObject(cur).optJSONArray("blacklist");
                     if (b != null) bl = b;
                 } catch (Exception ignore) {}
@@ -937,7 +1008,7 @@ public class MainActivity extends Activity {
                 body.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
         String sha = null;
         try {
-            String cur = adminHttp("GET", "https://api.github.com/repos/by10080/Key/contents/whitelist.json", null);
+            String cur = ghGet("https://api.github.com/repos/by10080/Key/contents/whitelist.json");
             sha = new org.json.JSONObject(cur).optString("sha", null);
         } catch (Exception ignore) {}
         org.json.JSONObject put = new org.json.JSONObject();
@@ -955,6 +1026,7 @@ public class MainActivity extends Activity {
         c.getOutputStream().write(put.toString().getBytes("UTF-8"));
         int code = c.getResponseCode();
         if (code >= 400) throw new Exception("GitHub HTTP " + code);
+        wlEtag = null;
     }
 
     // ------------------------- QQ 邮箱 SMTP 发验证码 -------------------------
@@ -1017,7 +1089,7 @@ public class MainActivity extends Activity {
 
     private boolean emailBlacklisted(String email) {
         try {
-            String out = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
+            String out = fetchWhitelistJson().toString();
             org.json.JSONArray bl = new org.json.JSONObject(out).optJSONArray("blacklist");
             if (bl != null) for (int i = 0; i < bl.length(); i++)
                 if (bl.optString(i, "").equalsIgnoreCase(email)) return true;
@@ -1038,6 +1110,11 @@ public class MainActivity extends Activity {
         code.setHint("邮件里的 6 位验证码");
         code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         box.addView(code);
+        final EditText rbUser = new EditText(this);
+        rbUser.setSingleLine(true);
+        rbUser.setHint("Roblox 用户名（可选，白名单按用户名时填）");
+        rbUser.setText(getSharedPreferences("state", MODE_PRIVATE).getString("roblox_user", ""));
+        box.addView(rbUser);
         final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("登录（邮箱验证码）")
                 .setView(box)
@@ -1084,7 +1161,9 @@ public class MainActivity extends Activity {
                 boolean blocked = emailBlacklisted(em);
                 runOnUiThread(() -> {
                     if (blocked) { toast("该邮箱已被拉黑，无法登录"); return; }
-                    p.edit().putString("login_email", em).putBoolean("logged_in", true).apply();
+                    p.edit().putString("login_email", em)
+                            .putString("roblox_user", rbUser.getText().toString().trim().replace("@", ""))
+                            .putBoolean("logged_in", true).apply();
                     toast("登录成功");
                     dlg.dismiss();
                 });
@@ -1775,6 +1854,7 @@ public class MainActivity extends Activity {
     private void openJnkieDialog() {
         if (AUTHOR_BUILD) { startJnkieFlow(); return; }
         final String em = getSharedPreferences("state", MODE_PRIVATE).getString("login_email", "");
+        final String rb = getSharedPreferences("state", MODE_PRIVATE).getString("roblox_user", "");
         if (em == null || em.trim().isEmpty()) {
             toast("请先登录");
             return;
@@ -1784,12 +1864,14 @@ public class MainActivity extends Activity {
             boolean ok = false;
             org.json.JSONArray a = loadWhitelistNow();
             for (int i = 0; i < a.length(); i++) {
-                if (a.optString(i, "").equalsIgnoreCase(em.trim())) { ok = true; break; }
+                String v = a.optString(i, "").replace("@", "").trim();
+                if (v.equalsIgnoreCase(em.trim())) { ok = true; break; }
+                if (!rb.isEmpty() && v.equalsIgnoreCase(rb.trim())) { ok = true; break; }
             }
             final boolean f = ok;
             runOnUiThread(() -> {
                 if (f) startJnkieFlow();
-                else toast("你的邮箱不在白名单，无法获取卡密");
+                else toast("你不在白名单，无法获取卡密");
             });
         }, "wl-check").start();
     }
