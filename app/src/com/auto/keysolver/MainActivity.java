@@ -345,6 +345,43 @@ public class MainActivity extends Activity {
         admTitle.setTypeface(Typeface.DEFAULT_BOLD);
         adm.addView(admTitle);
         adm.addView(label("查看卡密创建时间 / 使用人 / 删除卡密", 12, 0xFF7A7488));
+        TextView wlTitle = label("白名单用户（名单内的 Roblox 用户名可获取卡密/用脚本）", 14, 0xFF5B5B66);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wlp.topMargin = dp(18);
+        adm.addView(wlTitle, wlp);
+        LinearLayout wlRow = new LinearLayout(this);
+        wlRow.setOrientation(LinearLayout.HORIZONTAL);
+        adm.addView(wlRow);
+        final EditText wlInput = new EditText(this);
+        wlInput.setSingleLine(true);
+        wlInput.setHint("Roblox 用户名，如 ywytab");
+        wlRow.addView(wlInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button wlAddBtn = cardButton("添加", 0xFF4B3FA8, 0xFFFFFFFF);
+        wlAddBtn.setOnClickListener(v -> addWhitelist(wlInput.getText().toString().trim()));
+        wlRow.addView(wlAddBtn);
+        whiteListBox = new LinearLayout(this);
+        whiteListBox.setOrientation(LinearLayout.VERTICAL);
+        adm.addView(whiteListBox);
+
+        TextView blTitle = label("黑名单（QQ 邮箱 / Roblox 用户名 / HWID）", 14, 0xFF5B5B66);
+        LinearLayout.LayoutParams blpm = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blpm.topMargin = dp(18);
+        adm.addView(blTitle, blpm);
+        LinearLayout blRow = new LinearLayout(this);
+        blRow.setOrientation(LinearLayout.HORIZONTAL);
+        adm.addView(blRow);
+        final EditText blInput = new EditText(this);
+        blInput.setSingleLine(true);
+        blInput.setHint("QQ邮箱 / Roblox 用户名 / HWID");
+        blRow.addView(blInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button blAddBtn = cardButton("拉黑", 0xFFFFEDEA, 0xFFB3261E);
+        blAddBtn.setOnClickListener(v -> addBlacklist(blInput.getText().toString().trim()));
+        blRow.addView(blAddBtn);
+        blackListBox = new LinearLayout(this);
+        blackListBox.setOrientation(LinearLayout.VERTICAL);
+        adm.addView(blackListBox);
         LinearLayout searchRow = new LinearLayout(this);
         searchRow.setOrientation(LinearLayout.HORIZONTAL);
         adm.addView(searchRow);
@@ -378,43 +415,6 @@ public class MainActivity extends Activity {
         adminListBox.setOrientation(LinearLayout.VERTICAL);
         adm.addView(adminListBox);
 
-        TextView wlTitle = label("白名单用户（只有名单里的人能获取卡密/用脚本）", 14, 0xFF5B5B66);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wlp.topMargin = dp(18);
-        adm.addView(wlTitle, wlp);
-        LinearLayout wlRow = new LinearLayout(this);
-        wlRow.setOrientation(LinearLayout.HORIZONTAL);
-        adm.addView(wlRow);
-        final EditText wlInput = new EditText(this);
-        wlInput.setSingleLine(true);
-        wlInput.setHint("Roblox 用户名，如 ywytab");
-        wlRow.addView(wlInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button wlAddBtn = cardButton("添加", 0xFF4B3FA8, 0xFFFFFFFF);
-        wlAddBtn.setOnClickListener(v -> addWhitelist(wlInput.getText().toString().trim()));
-        wlRow.addView(wlAddBtn);
-        whiteListBox = new LinearLayout(this);
-        whiteListBox.setOrientation(LinearLayout.VERTICAL);
-        adm.addView(whiteListBox);
-
-        TextView blTitle = label("黑名单邮箱（被拉黑的 QQ 邮箱无法登录）", 14, 0xFF5B5B66);
-        LinearLayout.LayoutParams blpm = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blpm.topMargin = dp(18);
-        adm.addView(blTitle, blpm);
-        LinearLayout blRow = new LinearLayout(this);
-        blRow.setOrientation(LinearLayout.HORIZONTAL);
-        adm.addView(blRow);
-        final EditText blInput = new EditText(this);
-        blInput.setSingleLine(true);
-        blInput.setHint("QQ 邮箱，例如 12345@qq.com");
-        blRow.addView(blInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button blAddBtn = cardButton("拉黑", 0xFFFFEDEA, 0xFFB3261E);
-        blAddBtn.setOnClickListener(v -> addBlacklist(blInput.getText().toString().trim()));
-        blRow.addView(blAddBtn);
-        blackListBox = new LinearLayout(this);
-        blackListBox.setOrientation(LinearLayout.VERTICAL);
-        adm.addView(blackListBox);
 
         // ===================== 底部导航 =====================
         LinearLayout nav = new LinearLayout(this);
@@ -490,11 +490,50 @@ public class MainActivity extends Activity {
                 final org.json.JSONObject j = new org.json.JSONObject(out);
                 final org.json.JSONArray arr = j.optJSONArray("keys");
                 final org.json.JSONObject pg = j.optJSONObject("pagination");
+                disableBlacklisted(arr);
                 runOnUiThread(() -> renderAdminKeys(arr, pg));
             } catch (Exception e) {
                 runOnUiThread(() -> toast("加载失败：" + e.getMessage()));
             }
         }, "admin-keys").start();
+    }
+
+    private void disableBlacklisted(org.json.JSONArray arr) {
+        if (arr == null) return;
+        org.json.JSONArray bl = null;
+        try {
+            String wl = httpGetPlain(WHITELIST_URL + "?t=" + System.currentTimeMillis());
+            bl = new org.json.JSONObject(wl).optJSONArray("blacklist");
+        } catch (Exception ignore) {}
+        if (bl == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            org.json.JSONObject k = arr.optJSONObject(i);
+            if (k == null || k.optBoolean("is_invalidated", false)) continue;
+            if (blacklistHit(k, bl)) {
+                try {
+                    adminHttp("PUT", "https://api.jnkie.com/api/v2/keys/" + k.optLong("id"),
+                            "{\"is_invalidated\":true}");
+                    try { k.put("is_invalidated", true); } catch (Exception ignore) {}
+                } catch (Exception ignore) {}
+            }
+        }
+    }
+
+    private static boolean blacklistHit(org.json.JSONObject k, org.json.JSONArray bl) {
+        String un = js(k, "roblox_username").toLowerCase();
+        String dg = js(k, "discord_id");
+        org.json.JSONArray hw = k.optJSONArray("hwids");
+        for (int j = 0; j < bl.length(); j++) {
+            String b = bl.optString(j, "").trim().toLowerCase();
+            if (b.isEmpty()) continue;
+            if (!un.isEmpty() && un.equals(b)) return true;
+            if (!dg.isEmpty() && dg.equals(b)) return true;
+            if (hw != null) for (int i = 0; i < hw.length(); i++) {
+                org.json.JSONObject h = hw.optJSONObject(i);
+                if (h != null && js(h, "hwid").toLowerCase().equals(b)) return true;
+            }
+        }
+        return false;
     }
 
     private String adminHttp(String method, String url, String body) throws Exception {
