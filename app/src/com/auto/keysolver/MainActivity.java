@@ -108,6 +108,7 @@ public class MainActivity extends Activity {
             startWhitelistPolling();
             if (!getSharedPreferences("state", MODE_PRIVATE).getBoolean("logged_in", false)) {
                 showLoginPanel();
+                showLoginAnnouncement();
             }
         }
     }
@@ -597,6 +598,15 @@ public class MainActivity extends Activity {
                 vv.setOnPreparedListener(mp -> { mp.setLooping(true); vv.start(); });
             }
         }
+    }
+
+    private void showLoginAnnouncement() {
+        new AlertDialog.Builder(this)
+                .setTitle("公告")
+                .setMessage("不会使用点下面加群，并承诺不随便透露别人的信息还有自己的信息")
+                .setPositiveButton("我知道了", null)
+                .setNeutralButton("加群 977376529", (d, w) -> openGroupLink())
+                .show();
     }
 
     private void showLoginPanel() {
