@@ -72,6 +72,8 @@ public class MainActivity extends Activity {
     private LinearLayout loginPanel, navBar;
     private FrameLayout mainWrap;
     private EditText loginEmailEt, loginCodeEt, loginRobloxEt;
+    private static long ghBlockedUntil = 0;
+    private static android.content.Context appCtx = null;
     private static String annEtag = null;
     private static org.json.JSONObject annCache = null;
     private boolean annDlgShowing = false;
@@ -102,6 +104,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        appCtx = getApplicationContext();
         buildUi();
         rebuildUserList();
         rebuildJnkieList();
@@ -121,15 +124,31 @@ public class MainActivity extends Activity {
 
     private static org.json.JSONObject fetchAnnounceJson() {
         try {
+            if (annEtag == null && appCtx != null) {
+                android.content.SharedPreferences sp = appCtx.getSharedPreferences("state", android.content.Context.MODE_PRIVATE);
+                annEtag = sp.getString("ann_etag", null);
+                String jj = sp.getString("ann_json", null);
+                if (jj != null) annCache = new org.json.JSONObject(jj);
+            }
+            if (System.currentTimeMillis() < ghBlockedUntil)
+                return annCache != null ? annCache : new org.json.JSONObject();
             java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
                     "https://api.github.com/repos/by10080/Key/contents/announce.json").openConnection();
             c.setRequestProperty("Accept", "application/vnd.github+json");
             c.setRequestProperty("User-Agent", "xs-app");
+            if (!GH_TOKEN.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
             if (annEtag != null) c.setRequestProperty("If-None-Match", annEtag);
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
             int code = c.getResponseCode();
             if (code == 304 && annCache != null) return annCache;
+            if (code == 403 || code == 429) {
+                String rst = c.getHeaderField("X-RateLimit-Reset");
+                long tt = 0;
+                try { tt = Long.parseLong(rst) * 1000L; } catch (Exception ignore) {}
+                ghBlockedUntil = tt > System.currentTimeMillis() ? tt : System.currentTimeMillis() + 60000;
+                return annCache != null ? annCache : new org.json.JSONObject();
+            }
             java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
             java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[8192];
@@ -144,6 +163,12 @@ public class MainActivity extends Activity {
             String raw = new String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), "UTF-8");
             org.json.JSONObject out = new org.json.JSONObject(raw);
             annCache = out;
+            if (appCtx != null) {
+                android.content.SharedPreferences.Editor ed = appCtx.getSharedPreferences("state", android.content.Context.MODE_PRIVATE).edit();
+                if (annEtag != null) ed.putString("ann_etag", annEtag);
+                ed.putString("ann_json", out.toString());
+                ed.apply();
+            }
             return out;
         } catch (Exception e) {
             return annCache != null ? annCache : new org.json.JSONObject();
@@ -1184,15 +1209,31 @@ public class MainActivity extends Activity {
     /** 走 GitHub Contents API 读 whitelist.json：不走 raw CDN（raw 有 ~5 分钟缓存，会读到旧名单） */
     private static org.json.JSONObject fetchWhitelistJson() {
         try {
+            if (wlEtag == null && appCtx != null) {
+                android.content.SharedPreferences sp = appCtx.getSharedPreferences("state", android.content.Context.MODE_PRIVATE);
+                wlEtag = sp.getString("wl_etag", null);
+                String jj = sp.getString("wl_json", null);
+                if (jj != null) wlJsonCache = new org.json.JSONObject(jj);
+            }
+            if (System.currentTimeMillis() < ghBlockedUntil)
+                return wlJsonCache != null ? wlJsonCache : new org.json.JSONObject();
             java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
                     "https://api.github.com/repos/by10080/Key/contents/whitelist.json").openConnection();
             c.setRequestProperty("Accept", "application/vnd.github+json");
             c.setRequestProperty("User-Agent", "xs-app");
+            if (!GH_TOKEN.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
             if (wlEtag != null) c.setRequestProperty("If-None-Match", wlEtag);
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
             int code = c.getResponseCode();
             if (code == 304 && wlJsonCache != null) return wlJsonCache;
+            if (code == 403 || code == 429) {
+                String rst = c.getHeaderField("X-RateLimit-Reset");
+                long tt = 0;
+                try { tt = Long.parseLong(rst) * 1000L; } catch (Exception ignore) {}
+                ghBlockedUntil = tt > System.currentTimeMillis() ? tt : System.currentTimeMillis() + 60000;
+                return wlJsonCache != null ? wlJsonCache : new org.json.JSONObject();
+            }
             java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
             java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[8192];
@@ -1207,6 +1248,12 @@ public class MainActivity extends Activity {
             String raw = new String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), "UTF-8");
             org.json.JSONObject out = new org.json.JSONObject(raw);
             wlJsonCache = out;
+            if (appCtx != null) {
+                android.content.SharedPreferences.Editor ed = appCtx.getSharedPreferences("state", android.content.Context.MODE_PRIVATE).edit();
+                if (wlEtag != null) ed.putString("wl_etag", wlEtag);
+                ed.putString("wl_json", out.toString());
+                ed.apply();
+            }
             return out;
         } catch (Exception e) {
             return wlJsonCache != null ? wlJsonCache : new org.json.JSONObject();
