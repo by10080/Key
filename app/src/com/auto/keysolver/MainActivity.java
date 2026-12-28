@@ -578,6 +578,24 @@ public class MainActivity extends Activity {
             Button doLoginBtn = cardButton("登录", 0xFF4B3FA8, 0xFFFFFFFF);
             doLoginBtn.setOnClickListener(v -> doLogin());
             lcard.addView(doLoginBtn);
+
+            Button groupBtn = cardButton("加群 977376529（重型钓鱼脚本）", 0xFFF1EDFF, 0xFF4B3FA8);
+            groupBtn.setOnClickListener(v -> openGroupLink());
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            glp.topMargin = dp(14);
+            loginPanel.addView(groupBtn, glp);
+
+            int vid = getResources().getIdentifier("jnkie_intro", "raw", getPackageName());
+            if (vid != 0) {
+                android.widget.VideoView vv = new android.widget.VideoView(this);
+                LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+                vlp.topMargin = dp(14);
+                loginPanel.addView(vv, vlp);
+                vv.setVideoURI(Uri.parse("android.resource://" + getPackageName() + "/" + vid));
+                vv.setOnPreparedListener(mp -> { mp.setLooping(true); vv.start(); });
+            }
         }
     }
 
