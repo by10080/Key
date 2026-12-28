@@ -725,7 +725,7 @@ public class MainActivity extends Activity {
         "window.__jnkTimer=setInterval(function(){" +
         "var bs=document.querySelectorAll('button');" +
         "for(var i=0;i<bs.length;i++){var b=bs[i];var tx=(b.textContent||'').trim();if(b.disabled)continue;" +
-        "if((tx==='Open'||tx==='Get key')&&!b.__jnkClicked){b.__jnkClicked=true;try{b.click();}catch(e){}}}" +
+        "if((tx==='Open'||tx.indexOf('Get key')>=0||tx.indexOf('liked it')>=0)&&!b.__jnkClicked){b.__jnkClicked=true;try{if(window.AndroidJnkie)AndroidJnkie.log('click '+tx);b.click();}catch(e){}}}" +
         "},1500);" +
         "})();";
 
@@ -757,7 +757,20 @@ public class MainActivity extends Activity {
         wv.getSettings().setDomStorageEnabled(true);
         wv.getSettings().setDatabaseEnabled(true);
         wv.addJavascriptInterface(new JnkieBridge(), "AndroidJnkie");
+        wv.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override
+            public void onConsoleMessage(String message, int lineNumber, String sourceID) {
+                if (message != null) appendLog("[jnkie console] " + message);
+            }
+        });
         wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (url != null && url.startsWith("https://jnkie.com")) return false;
+                appendLog("[jnkie] 已拦截跳转：" + url);
+                return true;
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 view.evaluateJavascript(JNKIE_JS, null);
