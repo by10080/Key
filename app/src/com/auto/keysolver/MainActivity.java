@@ -74,6 +74,7 @@ public class MainActivity extends Activity {
     private EditText loginEmailEt, loginCodeEt, loginRobloxEt;
     private static long ghBlockedUntil = 0;
     private static android.content.Context appCtx = null;
+    private static long jnkieChallengeReloadAt = 0;
     private static String annEtag = null;
     private static org.json.JSONObject annCache = null;
     private boolean annDlgShowing = false;
@@ -2451,7 +2452,7 @@ public class MainActivity extends Activity {
         "try{var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__u=u;return oo.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){var x=this;x.addEventListener('load',function(){try{var t=x.responseText;if(t&&t.indexOf('\"key\"')>=0){var j=JSON.parse(t);var k=j&&(j.key||(j.data&&j.data.key));if(k&&typeof k==='string'&&k.length>8){if(window.AndroidJnkie)AndroidJnkie.onKey(k);}}}catch(e){}});return os.apply(this,arguments);};}catch(e){}" +
         "if(window.__jnkTimer)clearInterval(window.__jnkTimer);" +
         "window.__jnkTimer=setInterval(function(){" +
-        "var bs=document.querySelectorAll('button');" +
+        "var bs=document.querySelectorAll('button,a,[role=button]');" +
         "var liked=null,O=null,G=null,T=null;" +
         "for(var i=0;i<bs.length;i++){var b=bs[i];var tx=(b.textContent||'').trim();if(b.disabled)continue;" +
         "if(tx.indexOf('liked it')>=0)liked=b;" +
@@ -2671,7 +2672,6 @@ public class MainActivity extends Activity {
         wv.getSettings().setJavaScriptEnabled(true);
         wv.getSettings().setDomStorageEnabled(true);
         wv.getSettings().setDatabaseEnabled(true);
-        wv.getSettings().setUserAgentString("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
         try {
             android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
             cm.setAcceptCookie(true);
@@ -2751,6 +2751,16 @@ public class MainActivity extends Activity {
                 try {
                     if (jnkieHolder == null || jnkieHolder.getChildCount() == 0) return;
                     WebView w = (WebView) jnkieHolder.getChildAt(0);
+                    String t = w.getTitle();
+                    if (t != null && (t.contains("请稍候") || t.contains("請稍候") || t.contains("Checking your browser"))) {
+                        if (System.currentTimeMillis() - jnkieChallengeReloadAt > 20000) {
+                            jnkieChallengeReloadAt = System.currentTimeMillis();
+                            appendLog("[jnkie] CF 挑战页卡住，reload 重试");
+                            w.reload();
+                        }
+                        try { jnkieHolder.postDelayed(this, 1500); } catch (Exception ignore) {}
+                        return;
+                    }
                     String u = w.getUrl();
                     if (u == null || u.startsWith("about:")) {
                         try { jnkieHolder.postDelayed(this, 1500); } catch (Exception ignore) {}
@@ -2758,7 +2768,7 @@ public class MainActivity extends Activity {
                     }
                     w.evaluateJavascript(JNKIE_JS, null);
                     if (tick % 4 == 0) {
-                        w.evaluateJavascript("(function(){var b=document.querySelectorAll('button');var a=[];for(var i=0;i<b.length&&i<8;i++)a.push((b[i].textContent||'').trim().slice(0,20));return location.href+' | '+document.title+' | btns='+b.length+' ['+a.join('/')+']';})()",
+                        w.evaluateJavascript("(function(){var b=document.querySelectorAll('button,a,[role=button]');var a=[];for(var i=0;i<b.length&&i<12;i++)a.push((b[i].textContent||'').trim().replace(/\\s+/g,' ').slice(0,16));var bt=(document.body?document.body.innerText:'').replace(/\\s+/g,' ').slice(0,120);return location.href+' | '+document.title+' | btns='+b.length+' ['+a.join('/')+'] | txt='+bt;})()",
                                 value -> appendLog("[jnkie state] " + value));
                     }
                     tick++;
