@@ -106,4 +106,37 @@ public final class KeyRunner {
     public static long keyStatusTime(Context ctx) {
         return ctx.getSharedPreferences("state", Context.MODE_PRIVATE).getLong("key_status_time", 0);
     }
+
+    // ------------------------------------------------------------------
+    // 多用户列表：按指定 HWID 续期（不写 Delta 缓存，仅返回并记录卡密）
+    // ------------------------------------------------------------------
+
+    public static String refreshUser(String hwid, Log log) throws Exception {
+        String ident = Solver.identifierFor(hwid);
+        log.log("[多用户] " + HwidList.shortHwid(hwid) + " identifier=" + ident);
+        Solver.SessionInfo si = null;
+        try { si = Solver.sessionStatus(hwid, s -> log.log(s)); } catch (Exception e) { log.log("[!] 状态查询失败：" + e.getMessage()); }
+        if (si != null && si.key != null && !si.key.isEmpty() && si.minutesLeft > 120) {
+            log.log("[+] 仍有效，剩余 " + si.minutesLeft + " 分钟：" + si.key);
+            return si.key;
+        }
+        String key = Solver.solveForHwid(hwid, s -> log.log(s));
+        log.log("[+] 多用户求解成功：" + key);
+        return key;
+    }
+
+    public static void refreshAllUsers(Context ctx, Log log) {
+        java.util.List<HwidList.Item> list = HwidList.load(ctx);
+        for (int i = 0; i < list.size(); i++) {
+            String h = list.get(i).hwid;
+            try {
+                String key = refreshUser(h, log);
+                long ml = -1;
+                try { Solver.SessionInfo si = Solver.sessionStatus(h, s -> { }); if (si != null) ml = si.minutesLeft; } catch (Exception ignore) {}
+                HwidList.update(ctx, i, key, ml);
+            } catch (Exception e) {
+                log.log("[!] " + HwidList.shortHwid(h) + " 续期失败：" + e.getMessage());
+            }
+        }
+    }
 }
