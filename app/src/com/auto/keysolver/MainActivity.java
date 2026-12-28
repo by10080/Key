@@ -4,8 +4,12 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.TimePickerDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -13,9 +17,11 @@ import android.os.Environment;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -25,8 +31,6 @@ import android.widget.Toast;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.content.ClipboardManager;
-import android.content.ClipData;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
@@ -34,16 +38,28 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Auto Key Solver: read HWID -> solve key -> write it back to Delta's cache.
- * Pure native Android APIs, no third-party dependencies.
+ * 小白忍者自动续卡：读 HWID → 解卡 → 写回 Delta 缓存。
+ * 纯系统 API，无第三方依赖。界面按「小白」卡片风格自绘。
  */
 public class MainActivity extends Activity {
 
-    private TextView statusView;
-    private TextView validityView;
+    private TextView statusView;      // 兼容保留（不使用）
+    private TextView validityView;    // 状态卡第三行（有效性 / 剩余）
     private TextView logView;
     private LinearLayout userListBox;
+    private LinearLayout jnkieListBox;
     private Switch dailySwitch;
+    private ScrollView overviewScroll;
+    private ScrollView configScroll;
+    private TextView navOverview;
+    private TextView navConfig;
+
+    private TextView tvStatusTitle;
+    private TextView tvStatusSub;
+    private TextView tvVersion;
+    private TextView tvEnv1;
+    private TextView tvEnv2;
+
     private boolean solving = false;
     private boolean checking = false;
     private final ArrayDeque<String> logLines = new ArrayDeque<>();
@@ -54,6 +70,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         buildUi();
         rebuildUserList();
+        rebuildJnkieList();
         refreshStatus();
         ensurePermissions();
     }
@@ -61,8 +78,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Self-heal: swiping the app away (force-stop) cancels all alarms on
-        // some ROMs; re-arm the alarms every time the app is opened.
         if (Scheduler.automationEnabled(this)) {
             Scheduler.scheduleNextDaily(this);
         }
@@ -70,99 +85,269 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------
-    // UI (built in code, no layout XML)
+    // 小工具
+    // ------------------------------------------------------------------
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable bg(int color, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radiusDp));
+        return d;
+    }
+
+    private TextView label(String s, int size, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        return t;
+    }
+
+    private Button cardButton(String s, int color, int textColor) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setTextSize(13);
+        b.setAllCaps(false);
+        b.setTextColor(textColor);
+        b.setBackground(bg(color, 14));
+        return b;
+    }
+
+    private TextView sectionHeader(String s) {
+        TextView t = label(s, 14, 0xFF5B5B66);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(18);
+        lp.bottomMargin = dp(8);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(bg(0xFFFFFFFF, 20));
+        c.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    private void copyText(String s) {
+        if (s == null || s.isEmpty()) return;
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("key", s));
+            toast("已复制");
+        } catch (Exception ignore) {}
+    }
+
+    // ------------------------------------------------------------------
+    // 界面
     // ------------------------------------------------------------------
 
     private void buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
-        root.setPadding(pad, pad, pad, pad);
+        LinearLayout rootV = new LinearLayout(this);
+        rootV.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable appBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFFEDE8FF, 0xFFF6F3FF, 0xFFFFF8FD});
+        rootV.setBackground(appBg);
 
-        TextView title = new TextView(this);
-        title.setText("小白忍者自动续卡");
-        title.setTextSize(22);
-        title.setGravity(Gravity.CENTER);
-        root.addView(title);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        rootV.addView(wrap);
 
-        statusView = new TextView(this);
-        statusView.setTextSize(13);
-        statusView.setPadding(0, pad / 2, 0, 0);
-        root.addView(statusView);
+        // ===================== 总览 =====================
+        overviewScroll = new ScrollView(this);
+        wrap.addView(overviewScroll);
+        LinearLayout ov = new LinearLayout(this);
+        ov.setOrientation(LinearLayout.VERTICAL);
+        ov.setPadding(dp(18), dp(20), dp(18), dp(24));
+        overviewScroll.addView(ov);
 
-        validityView = new TextView(this);
-        validityView.setTextSize(13);
-        validityView.setPadding(0, pad / 4, 0, pad / 2);
-        root.addView(validityView);
+        TextView title = label("小白忍者自动续卡", 26, 0xFF141318);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        ov.addView(title);
+
+        TextView sub = label("Delta 自动续期 · 免费模块，请勿倒卖", 12, 0xFF7A7488);
+        ov.addView(sub);
+
+        // ---- 状态卡 ----
+        LinearLayout cardStatus = new LinearLayout(this);
+        cardStatus.setOrientation(LinearLayout.HORIZONTAL);
+        cardStatus.setBackground(bg(0xFFDFF3E3, 24));
+        cardStatus.setPadding(dp(18), dp(16), dp(18), dp(16));
+        LinearLayout.LayoutParams c1 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        c1.topMargin = dp(16);
+        ov.addView(cardStatus, c1);
+
+        LinearLayout stCol = new LinearLayout(this);
+        stCol.setOrientation(LinearLayout.VERTICAL);
+        stCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        cardStatus.addView(stCol);
+
+        tvStatusTitle = label("等待续期", 19, 0xFF141318);
+        stCol.addView(tvStatusTitle);
+
+        tvStatusSub = label("", 12, 0xFF5E7A66);
+        stCol.addView(tvStatusSub);
+
+        validityView = label("", 12, 0xFF5E7A66);
+        stCol.addView(validityView);
+
+        TextView tick = label("✓", 26, 0xFF7FA88B);
+        tick.setGravity(Gravity.CENTER_VERTICAL);
+        cardStatus.addView(tick);
+
+        // ---- 两张小卡：版本 / 运行环境 ----
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(12);
+        ov.addView(row, rlp);
+
+        LinearLayout cardA = new LinearLayout(this);
+        cardA.setOrientation(LinearLayout.VERTICAL);
+        cardA.setBackground(bg(0xFFFFFFFF, 20));
+        cardA.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        alp.rightMargin = dp(6);
+        row.addView(cardA, alp);
+        cardA.addView(label("版本", 12, 0xFF7A7488));
+        tvVersion = label("v2.3", 22, 0xFF141318);
+        cardA.addView(tvVersion);
+        cardA.addView(label("Android · 卡密续期", 11, 0xFF8A8496));
+
+        LinearLayout cardB = new LinearLayout(this);
+        cardB.setOrientation(LinearLayout.VERTICAL);
+        cardB.setBackground(bg(0xFFFFFFFF, 20));
+        cardB.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        blp.leftMargin = dp(6);
+        row.addView(cardB, blp);
+        cardB.addView(label("运行环境", 12, 0xFF7A7488));
+        tvEnv1 = label("文件访问：检测中", 11, 0xFF5B5B66);
+        cardB.addView(tvEnv1);
+        tvEnv2 = label("电池优化：检测中", 11, 0xFF5B5B66);
+        cardB.addView(tvEnv2);
+
+        // ---- 卡密列表（多用户） ----
+        ov.addView(sectionHeader("卡密列表（多用户）"));
+        userListBox = new LinearLayout(this);
+        userListBox.setOrientation(LinearLayout.VERTICAL);
+        ov.addView(userListBox);
+
+        // ---- jnkie 卡密列表 ----
+        ov.addView(sectionHeader("重型钓鱼卡密（JNKIE）"));
+        jnkieListBox = new LinearLayout(this);
+        jnkieListBox.setOrientation(LinearLayout.VERTICAL);
+        ov.addView(jnkieListBox);
+
+        // ---- 日志 ----
+        ov.addView(sectionHeader("运行日志"));
+        logView = label("", 11, 0xFF77737F);
+        logView.setTextIsSelectable(true);
+        logView.setBackground(bg(0x99FFFFFF, 16));
+        logView.setPadding(dp(12), dp(10), dp(12), dp(10));
+        ov.addView(logView);
+
+        // ===================== 配置 =====================
+        configScroll = new ScrollView(this);
+        configScroll.setVisibility(View.GONE);
+        wrap.addView(configScroll);
+        LinearLayout cfg = new LinearLayout(this);
+        cfg.setOrientation(LinearLayout.VERTICAL);
+        cfg.setPadding(dp(18), dp(20), dp(18), dp(24));
+        configScroll.addView(cfg);
+
+        TextView cfgTitle = label("配置", 24, 0xFF141318);
+        cfgTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        cfg.addView(cfgTitle);
 
         dailySwitch = new Switch(this);
         dailySwitch.setText(dailyText());
+        dailySwitch.setTextSize(14);
+        dailySwitch.setTextColor(0xFF141318);
         dailySwitch.setChecked(Scheduler.isDaily(this));
         dailySwitch.setOnCheckedChangeListener((b, on) -> {
             Scheduler.setDaily(this, on);
             toast(on ? "已开启每日自动续期" : "已关闭每日自动续期");
         });
         dailySwitch.setOnClickListener(v -> showTimePicker());
-        root.addView(dailySwitch);
+        cfg.addView(dailySwitch);
 
         Switch expirySwitch = new Switch(this);
         expirySwitch.setText("卡密到期时自动续期");
+        expirySwitch.setTextSize(14);
+        expirySwitch.setTextColor(0xFF141318);
         expirySwitch.setChecked(Scheduler.isAutoExpiry(this));
         expirySwitch.setOnCheckedChangeListener((b, on) -> {
             Scheduler.setAutoExpiry(this, on);
             toast(on ? "已开启到期自动续期" : "已关闭到期自动续期");
         });
-        root.addView(expirySwitch);
+        cfg.addView(expirySwitch);
 
-        Button solve = new Button(this);
-        solve.setText("立即续期");
-        solve.setOnClickListener(v -> startSolve());
-        root.addView(solve, new LinearLayout.LayoutParams(
+        cfg.addView(sectionHeader("操作"));
+        addAction(cfg, "立即续期", 0xFF4B3FA8, 0xFFFFFFFF, v -> startSolve());
+        addAction(cfg, "手动设置 HWID", 0xFFF1EDFF, 0xFF4B3FA8, v -> showManualHwidDialog());
+        addAction(cfg, "添加用户 HWID（多用户）", 0xFFF1EDFF, 0xFF4B3FA8, v -> showAddUserDialog());
+        addAction(cfg, "全部续期（多用户列表）", 0xFFF1EDFF, 0xFF4B3FA8, v -> startRefreshAllUsers());
+        addAction(cfg, "加群 977376529（重型钓鱼脚本）", 0xFFF1EDFF, 0xFF4B3FA8, v -> openGroupLink());
+        addAction(cfg, "重型钓鱼卡密（JNKIE 自动获取）", 0xFFF1EDFF, 0xFF4B3FA8, v -> openJnkieDialog());
+
+        // ===================== 底部导航 =====================
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setBackgroundColor(0xFFFFFFFF);
+        nav.setPadding(dp(12), dp(6), dp(12), dp(6));
+        rootV.addView(nav, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        Button hwidBtn = new Button(this);
-        hwidBtn.setText("手动设置 HWID");
-        hwidBtn.setOnClickListener(v -> showManualHwidDialog());
-        root.addView(hwidBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        navOverview = label("总览", 14, 0xFF141318);
+        navOverview.setGravity(Gravity.CENTER);
+        navOverview.setPadding(dp(8), dp(12), dp(8), dp(12));
+        navOverview.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        nav.addView(navOverview);
 
-        Button groupBtn = new Button(this);
-        groupBtn.setText("加群 977376529（重型钓鱼脚本）");
-        groupBtn.setOnClickListener(v -> openGroupLink());
-        root.addView(groupBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        navConfig = label("配置", 14, 0xFF7A7488);
+        navConfig.setGravity(Gravity.CENTER);
+        navConfig.setPadding(dp(8), dp(12), dp(8), dp(12));
+        navConfig.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        nav.addView(navConfig);
 
-        Button addUserBtn = new Button(this);
-        addUserBtn.setText("添加用户 HWID（多用户）");
-        addUserBtn.setOnClickListener(v -> showAddUserDialog());
-        root.addView(addUserBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        navOverview.setOnClickListener(v -> showPanel(true));
+        navConfig.setOnClickListener(v -> showPanel(false));
 
-        Button allUserBtn = new Button(this);
-        allUserBtn.setText("全部续期（多用户列表）");
-        allUserBtn.setOnClickListener(v -> startRefreshAllUsers());
-        root.addView(allUserBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(rootV);
+        showPanel(true);
+    }
 
-        userListBox = new LinearLayout(this);
-        userListBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(userListBox);
+    private void addAction(LinearLayout parent, String text, int bgColor, int textColor, View.OnClickListener l) {
+        Button b = cardButton(text, bgColor, textColor);
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(8);
+        parent.addView(b, lp);
+    }
 
-        Button jnkieBtn = new Button(this);
-        jnkieBtn.setText("重型钓鱼卡密（jnkie 自动获取）");
-        jnkieBtn.setOnClickListener(v -> openJnkieDialog());
-        root.addView(jnkieBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        logView = new TextView(this);
-        logView.setTextSize(12);
-        logView.setTextIsSelectable(true);
-        ScrollView sc = new ScrollView(this);
-        sc.addView(logView);
-        root.addView(sc, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        setContentView(root);
+    private void showPanel(boolean overview) {
+        if (overviewScroll == null) return;
+        overviewScroll.setVisibility(overview ? View.VISIBLE : View.GONE);
+        configScroll.setVisibility(overview ? View.GONE : View.VISIBLE);
+        navOverview.setBackground(overview ? bg(0xFFE9E4FF, 20) : null);
+        navConfig.setBackground(overview ? null : bg(0xFFE9E4FF, 20));
+        navOverview.setTextColor(overview ? 0xFF141318 : 0xFF7A7488);
+        navConfig.setTextColor(overview ? 0xFF7A7488 : 0xFF141318);
     }
 
     private String dailyText() {
@@ -213,58 +398,41 @@ public class MainActivity extends Activity {
     }
 
     private void refreshStatus() {
-        StringBuilder sb = new StringBuilder();
         boolean ok = hasStorage();
-        sb.append("文件访问：").append(ok ? "已授权" : "未授权").append('\n');
-        if (ok) {
-            sb.append("电池优化：")
-                    .append(((android.os.PowerManager) getSystemService(POWER_SERVICE))
-                            .isIgnoringBatteryOptimizations(getPackageName())
-                            ? "已忽略（续期更可靠）"
-                            : "生效中（可能阻断续期，请允许忽略）").append('\n');
-            String hwid = DeltaStore.extractHwid(this, null);
-            if (hwid != null) {
-                sb.append("HWID：").append(hwid)
-                        .append(DeltaStore.manualHwid(this) != null ? "（手动）" : "")
-                        .append('\n');
-                try {
-                    sb.append("identifier：").append(Solver.identifierFor(hwid)).append('\n');
-                } catch (Exception ignore) {}
-            } else {
-                sb.append("未找到 HWID（请先启动一次 Delta 执行器）\n");
-            }
-            String key = DeltaStore.findExistingKey();
-            if (key != null) sb.append("缓存卡密：").append(key).append('\n');
-        }
-        long t = KeyRunner.lastTime(this);
-        if (t > 0) {
-            sb.append("上次续期：")
-                    .append(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date(t)))
-                    .append("  (").append(KeyRunner.lastKey(this)).append(")");
+        String hwid = DeltaStore.extractHwid(this, null);
+        String key = DeltaStore.findExistingKey();
+
+        tvEnv1.setText("文件访问：" + (ok ? "已授权" : "未授权"));
+        boolean batt = ((android.os.PowerManager) getSystemService(POWER_SERVICE))
+                .isIgnoringBatteryOptimizations(getPackageName());
+        tvEnv2.setText("电池优化：" + (batt ? "已忽略" : "生效中"));
+
+        // 状态卡
+        String lastKey = KeyRunner.lastKey(this);
+        if (lastKey != null) {
             long ml = KeyRunner.keyMinutesLeft(this);
             long st = KeyRunner.keyStatusTime(this);
             if (ml >= 0 && st > 0) {
-                // Ground truth: session status minutesLeft, adjusted to now
-                long remainMin = ml - (System.currentTimeMillis() - st) / 60000L;
-                long expiryAt = st + ml * 60000L;
-                sb.append("\n卡密到期：")
-                        .append(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-                                .format(new Date(expiryAt)));
-                if (remainMin > 0) {
-                    sb.append(String.format(Locale.US, "（剩余 %d 小时 %02d 分）",
-                            remainMin / 60, remainMin % 60));
+                long remain = ml - (System.currentTimeMillis() - st) / 60000L;
+                if (remain > 0) {
+                    tvStatusTitle.setText("卡密有效");
+                    tvStatusSub.setText("剩余 " + (remain / 60) + " 小时 " + (remain % 60) + " 分");
                 } else {
-                    sb.append("（已过期）");
+                    tvStatusTitle.setText("卡密已过期");
+                    tvStatusSub.setText("点配置里的「立即续期」");
                 }
             } else {
-                // No ground truth yet: 24h estimate
-                sb.append("\n预计到期：")
-                        .append(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-                                .format(new Date(t + 24L * 3600_000L)))
-                        .append("（按 24 小时估算，实际以在线状态为准）");
+                tvStatusTitle.setText("已有卡密");
+                tvStatusSub.setText(lastKey);
             }
+        } else {
+            tvStatusTitle.setText("等待续期");
+            tvStatusSub.setText(hwid != null ? ("HWID " + HwidList.shortHwid(hwid)) : "未找到 HWID");
         }
-        statusView.setText(sb.toString());
+        if (key != null && hwid != null) {
+            tvStatusSub.setText(tvStatusSub.getText() + " · " + HwidList.shortHwid(key));
+        }
+
         checkValidityAsync();
     }
 
@@ -292,7 +460,6 @@ public class MainActivity extends Activity {
                     }
                 }
             } catch (Exception e) {
-                // Session query failed (rate limited / offline) -> light whitelist check
                 try {
                     String hwid = DeltaStore.extractHwid(this, null);
                     valid = hwid != null
@@ -306,7 +473,6 @@ public class MainActivity extends Activity {
                 if (isFinishing() || isDestroyed()) return;
                 if (v) {
                     if (ml >= 0) {
-                        // Store ground truth for offline display
                         getSharedPreferences("state", MODE_PRIVATE).edit()
                                 .putLong("key_minutes_left", ml)
                                 .putLong("key_status_time", System.currentTimeMillis())
@@ -353,10 +519,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    /**
-     * Battery-optimization exemption: OEM battery managers freeze apps and drop
-     * their alarms otherwise — the main practical killer of scheduled renewals.
-     */
     private void askIgnoreBatteryOptimizations() {
         android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
         if (pm.isIgnoringBatteryOptimizations(getPackageName())) return;
@@ -375,7 +537,7 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------
-    // Solve
+    // 续期
     // ------------------------------------------------------------------
 
     private void startSolve() {
@@ -414,7 +576,7 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------
-    // 多用户 HWID 列表
+    // 多用户 HWID 卡密列表
     // ------------------------------------------------------------------
 
     private void rebuildUserList() {
@@ -422,38 +584,79 @@ public class MainActivity extends Activity {
         userListBox.removeAllViews();
         java.util.List<HwidList.Item> list = HwidList.load(this);
         if (list.isEmpty()) {
-            TextView tv = new TextView(this);
-            tv.setText("（多用户列表为空：点「添加用户 HWID」）");
-            tv.setTextSize(12);
+            TextView tv = label("还没有用户，去配置里点「添加用户 HWID（多用户）」", 12, 0xFF8A8496);
             userListBox.addView(tv);
             return;
         }
         for (int i = 0; i < list.size(); i++) {
             final int idx = i;
             final HwidList.Item it = list.get(i);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            TextView tv = new TextView(this);
+            LinearLayout card = card();
+            userListBox.addView(card);
+
             long rem = it.remainingNow();
-            String st = it.key.isEmpty() ? "未续期" : ("卡密 " + it.key + "  剩余 " + (rem < 0 ? "未知" : (rem / 60) + "小时" + (rem % 60) + "分"));
-            tv.setText((i + 1) + ". " + HwidList.shortHwid(it.hwid) + "\n" + st);
-            tv.setTextSize(12);
-            tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            row.addView(tv);
+            boolean on = !it.key.isEmpty() && rem > 0;
+            TextView head = label("#" + (i + 1) + "   " + (on ? "● Active" : "● 未续期")
+                    + "   " + HwidList.shortHwid(it.hwid), 13, on ? 0xFF2E7D32 : 0xFFB3261E);
+            card.addView(head);
 
-            Button b = new Button(this);
-            b.setText("续期");
+            TextView keyTv = label(it.key.isEmpty() ? "（未取得卡密）" : it.key, 13, 0xFF141318);
+            keyTv.setTypeface(Typeface.MONOSPACE);
+            card.addView(keyTv);
+
+            TextView info = label(rem < 0 ? "剩余时间：未知"
+                    : (rem > 0 ? ("剩余 " + (rem / 60) + " 小时 " + (rem % 60) + " 分") : "已过期"),
+                    11, 0xFF7A7488);
+            card.addView(info);
+
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            card.addView(btnRow);
+
+            Button b = cardButton("续期", 0xFFF1EDFF, 0xFF4B3FA8);
             b.setOnClickListener(v -> startRefreshUser(idx));
-            row.addView(b);
+            btnRow.addView(b);
 
-            Button del = new Button(this);
-            del.setText("删");
+            Button cp = cardButton("复制", 0xFFF1EDFF, 0xFF4B3FA8);
+            cp.setOnClickListener(v -> copyText(it.key));
+            btnRow.addView(cp);
+
+            Button del = cardButton("删除", 0xFFFFEDEA, 0xFFB3261E);
             del.setOnClickListener(v -> {
                 HwidList.removeAt(this, idx);
                 rebuildUserList();
             });
-            row.addView(del);
-            userListBox.addView(row);
+            btnRow.addView(del);
+        }
+    }
+
+    private void rebuildJnkieList() {
+        if (jnkieListBox == null) return;
+        jnkieListBox.removeAllViews();
+        java.util.List<JnkieList.Item> list = JnkieList.load(this);
+        if (list.isEmpty()) {
+            TextView tv = label("还没有记录，去配置里点「重型钓鱼卡密（JNKIE 自动获取）」", 12, 0xFF8A8496);
+            jnkieListBox.addView(tv);
+            return;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            final JnkieList.Item it = list.get(i);
+            LinearLayout card = card();
+            jnkieListBox.addView(card);
+
+            TextView head = label("重型钓鱼   ● Active", 13, 0xFF2E7D32);
+            card.addView(head);
+
+            TextView keyTv = label(it.key, 13, 0xFF141318);
+            keyTv.setTypeface(Typeface.MONOSPACE);
+            card.addView(keyTv);
+
+            TextView info = label("3 天有效（首次使用后计时）", 11, 0xFF7A7488);
+            card.addView(info);
+
+            Button cp = cardButton("复制", 0xFFF1EDFF, 0xFF4B3FA8);
+            cp.setOnClickListener(v -> copyText(it.key));
+            card.addView(cp);
         }
     }
 
@@ -531,10 +734,9 @@ public class MainActivity extends Activity {
         public void onKey(final String key) {
             runOnUiThread(() -> {
                 appendLog("[jnkie] 已获取卡密：" + key);
-                try {
-                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    cm.setPrimaryClip(ClipData.newPlainText("jnkie", key));
-                } catch (Exception ignore) {}
+                JnkieList.add(MainActivity.this, key);
+                rebuildJnkieList();
+                copyText(key);
                 new AlertDialog.Builder(MainActivity.this)
                         .setTitle("重型钓鱼卡密（已复制）")
                         .setMessage(key)
@@ -575,7 +777,6 @@ public class MainActivity extends Activity {
             dlg.getWindow().setAttributes(lp);
         } catch (Exception ignore) {}
     }
-
 
     private void appendLog(String s) {
         runOnUiThread(() -> {
