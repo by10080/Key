@@ -69,6 +69,9 @@ public class MainActivity extends Activity {
     private boolean bannedNow = false;
     private TextView userLine;
     private TextView usEmailTv, usRobloxTv;
+    private LinearLayout loginPanel, navBar;
+    private FrameLayout mainWrap;
+    private EditText loginEmailEt, loginCodeEt, loginRobloxEt;
     private TextView wlTitle, blTitle, wlReadTitle;
     private int wlCount = 0, blCount = 0;
     private boolean wlOpen = false, blOpen = false, wlReadOpen = false;
@@ -104,7 +107,7 @@ public class MainActivity extends Activity {
             loadWhitelistReadonly();
             startWhitelistPolling();
             if (!getSharedPreferences("state", MODE_PRIVATE).getBoolean("logged_in", false)) {
-                showLoginDialog();
+                showLoginPanel();
             }
         }
     }
@@ -210,6 +213,7 @@ public class MainActivity extends Activity {
         rootV.setBackground(appBg);
 
         FrameLayout wrap = new FrameLayout(this);
+        mainWrap = wrap;
         wrap.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         rootV.addView(wrap);
@@ -370,7 +374,7 @@ public class MainActivity extends Activity {
             cfg.addView(usRobloxTv);
             final EditText rbEdit = new EditText(this);
             rbEdit.setSingleLine(true);
-            rbEdit.setHint("Roblox 用户名（改完自动解析显示名）");
+            rbEdit.setHint("Roblox 用户名（可选）");
             cfg.addView(rbEdit);
             addAction(cfg, "保存 Roblox 用户名", 0xFFF1EDFF, 0xFF4B3FA8, v -> {
                 String n = rbEdit.getText().toString().trim().replace("@", "");
@@ -381,7 +385,7 @@ public class MainActivity extends Activity {
             });
             addAction(cfg, "退出登录", 0xFFFFEDEA, 0xFFB3261E, v -> {
                 getSharedPreferences("state", MODE_PRIVATE).edit().putBoolean("logged_in", false).apply();
-                showLoginDialog();
+                showLoginPanel();
             });
         }
 
@@ -490,6 +494,7 @@ public class MainActivity extends Activity {
 
         // ===================== 底部导航 =====================
         LinearLayout nav = new LinearLayout(this);
+        navBar = nav;
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setBackgroundColor(0xFFFFFFFF);
         nav.setPadding(dp(12), dp(6), dp(12), dp(6));
@@ -526,6 +531,119 @@ public class MainActivity extends Activity {
 
         setContentView(rootV);
         showPanel(0);
+
+        // ===================== 全屏登录页（普通版） =====================
+        if (!AUTHOR_BUILD) {
+            loginPanel = new LinearLayout(this);
+            loginPanel.setOrientation(LinearLayout.VERTICAL);
+            loginPanel.setPadding(dp(18), dp(24), dp(18), dp(20));
+            loginPanel.setVisibility(View.GONE);
+            rootV.addView(loginPanel, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            TextView lt = label("小白忍者自动续卡", 26, 0xFF141318);
+            lt.setTypeface(Typeface.DEFAULT_BOLD);
+            loginPanel.addView(lt);
+            loginPanel.addView(label("QQ 邮箱验证码登录", 12, 0xFF7A7488));
+
+            LinearLayout lcard = new LinearLayout(this);
+            lcard.setOrientation(LinearLayout.VERTICAL);
+            lcard.setBackground(bg(0xFFFFFFFF, 24));
+            lcard.setPadding(dp(18), dp(16), dp(18), dp(16));
+            LinearLayout.LayoutParams lclp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lclp.topMargin = dp(16);
+            loginPanel.addView(lcard, lclp);
+
+            loginEmailEt = new EditText(this);
+            loginEmailEt.setSingleLine(true);
+            loginEmailEt.setHint("QQ 邮箱，例如 12345@qq.com");
+            lcard.addView(loginEmailEt);
+
+            loginCodeEt = new EditText(this);
+            loginCodeEt.setSingleLine(true);
+            loginCodeEt.setHint("邮件里的 6 位验证码");
+            loginCodeEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            lcard.addView(loginCodeEt);
+
+            loginRobloxEt = new EditText(this);
+            loginRobloxEt.setSingleLine(true);
+            loginRobloxEt.setHint("Roblox 用户名（可选）");
+            lcard.addView(loginRobloxEt);
+
+            Button sendCodeBtn = cardButton("发送验证码", 0xFFF1EDFF, 0xFF4B3FA8);
+            sendCodeBtn.setOnClickListener(v -> doSendLoginCode());
+            lcard.addView(sendCodeBtn);
+
+            Button doLoginBtn = cardButton("登录", 0xFF4B3FA8, 0xFFFFFFFF);
+            doLoginBtn.setOnClickListener(v -> doLogin());
+            lcard.addView(doLoginBtn);
+        }
+    }
+
+    private void showLoginPanel() {
+        if (loginPanel == null) return;
+        if (mainWrap != null) mainWrap.setVisibility(View.GONE);
+        if (navBar != null) navBar.setVisibility(View.GONE);
+        loginPanel.setVisibility(View.VISIBLE);
+    }
+
+    private void hideLoginPanel() {
+        if (loginPanel == null) return;
+        loginPanel.setVisibility(View.GONE);
+        if (mainWrap != null) mainWrap.setVisibility(View.VISIBLE);
+        if (navBar != null) navBar.setVisibility(View.VISIBLE);
+    }
+
+    private void doSendLoginCode() {
+        final String em = loginEmailEt.getText().toString().trim();
+        if (!em.contains("@")) { toast("请输入正确的邮箱"); return; }
+        new Thread(() -> {
+            if (SMTP_USER.isEmpty() || SMTP_AUTH.isEmpty()) {
+                runOnUiThread(() -> toast("发件邮箱未配置"));
+                return;
+            }
+            if (emailBlacklisted(em)) {
+                runOnUiThread(() -> toast("你已被拉黑"));
+                return;
+            }
+            String c = String.valueOf(100000 + new java.util.Random().nextInt(900000));
+            boolean ok = smtpSendMail(em, "小白忍者自动续卡 登录验证码", "你的登录验证码是：" + c + "（5 分钟内有效）");
+            if (ok) {
+                getSharedPreferences("state", MODE_PRIVATE).edit()
+                        .putString("login_email", em)
+                        .putString("login_code", c)
+                        .putLong("login_code_time", System.currentTimeMillis())
+                        .apply();
+                runOnUiThread(() -> toast("验证码已发送"));
+            } else {
+                runOnUiThread(() -> toast("发送失败，请检查邮箱"));
+            }
+        }, "mail").start();
+    }
+
+    private void doLogin() {
+        final android.content.SharedPreferences p = getSharedPreferences("state", MODE_PRIVATE);
+        final String em = loginEmailEt.getText().toString().trim();
+        final String c = loginCodeEt.getText().toString().trim();
+        long t = p.getLong("login_code_time", 0);
+        if (!em.equalsIgnoreCase(p.getString("login_email", ""))) { toast("邮箱不匹配"); return; }
+        if (System.currentTimeMillis() - t > 300000) { toast("验证码已过期，请重新发送"); return; }
+        if (!c.equals(p.getString("login_code", ""))) { toast("验证码错误"); return; }
+        new Thread(() -> {
+            boolean blocked = emailBlacklisted(em);
+            runOnUiThread(() -> {
+                if (blocked) { toast("你已被拉黑"); return; }
+                String rbName = loginRobloxEt.getText().toString().trim().replace("@", "");
+                p.edit().putString("login_email", em)
+                        .putString("roblox_user", rbName)
+                        .putBoolean("logged_in", true).apply();
+                hideLoginPanel();
+                toast("登录成功");
+                if (!rbName.isEmpty()) resolveRoblox(rbName);
+                loadWhitelistReadonly();
+            });
+        }, "mail-verify").start();
     }
 
     private void addAction(LinearLayout parent, String text, int bgColor, int textColor, View.OnClickListener l) {
@@ -1265,7 +1383,7 @@ public class MainActivity extends Activity {
         box.addView(code);
         final EditText rbUser = new EditText(this);
         rbUser.setSingleLine(true);
-        rbUser.setHint("Roblox 用户名（可选，白名单按用户名时填）");
+        rbUser.setHint("Roblox 用户名（可选）");
         rbUser.setText(getSharedPreferences("state", MODE_PRIVATE).getString("roblox_user", ""));
         box.addView(rbUser);
         final AlertDialog dlg = new AlertDialog.Builder(this)
