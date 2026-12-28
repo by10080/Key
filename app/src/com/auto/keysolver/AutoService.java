@@ -54,6 +54,7 @@ public class AutoService extends Service {
         try {
             String key = KeyRunner.run(this, s -> { });
             result = "续期成功：" + key;
+            try { KeyRunner.refreshAllUsers(this, s -> { }); } catch (Exception ignore) {}
         } catch (Exception e) {
             result = "续期失败：" + e.getMessage();
         } finally {
