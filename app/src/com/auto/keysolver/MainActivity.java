@@ -122,6 +122,90 @@ public class MainActivity extends Activity {
 
     // ------------------------- 远程公告（announce.json） -------------------------
 
+    // ===================== 米验 V2（UpdateV2） =====================
+    private static final String MY_KEY_ID = "df3e80a79c740dea675c0072e0876a18";
+    private static final String MY_API_KEY = "[MY_API_KEY]";
+    private static final String MY_PUB = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwgFI07iaKp3LCSxjXuuhFHh2+0Ze5O/V98stOa6kEpgWn5O58llEi3zqr2QJnVfZEke1eMO020Lf+DnFNfMSHJMKi1W5j2RG16a9ma9zC+qKSqYpKiDsaqcN1dJ6xRLu6eHmflWWNqx6v4lwQ5hnIsbcJuoKE0sGItmQ9XBkaiskOiaG7UXUyaCJHhVXSAW8F4zGmPDQ9uvozKE64Wm+OjfirSoQaVhJAMTkJ5NGrF1Jgzv8EV+gKlsRCKoqq8eMcEBwlb0DGKw5llNybSR5qqKrnKmlFb/q94Q/I0NJwBtpg3Dn5jmnCM9mIJ0wEU2PYg81SdRGujZylx9/2XDBeQIDAQAB";
+    private static final String MY_UPDATE_URL = "https://my.b6w.cn/api/UpdateV2.php";
+
+    private static String miyanNonce() {
+        byte[] b = new byte[16];
+        new java.security.SecureRandom().nextBytes(b);
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) sb.append(String.format("%02x", x));
+        return sb.toString();
+    }
+
+    private static org.json.JSONObject miyanUpdate() {
+        try {
+            byte[] aesKey = new byte[32];
+            byte[] iv = new byte[16];
+            java.security.SecureRandom rnd = new java.security.SecureRandom();
+            rnd.nextBytes(aesKey);
+            rnd.nextBytes(iv);
+
+            org.json.JSONObject body = new org.json.JSONObject();
+            body.put("action", "update");
+            body.put("api_key", MY_API_KEY);
+            body.put("timestamp", System.currentTimeMillis() / 1000L);
+            body.put("nonce", miyanNonce());
+            body.put("version", "1.0.0");
+
+            byte[] pubDer = android.util.Base64.decode(MY_PUB, android.util.Base64.DEFAULT);
+            java.security.PublicKey pk = java.security.KeyFactory.getInstance("RSA")
+                    .generatePublic(new java.security.spec.X509EncodedKeySpec(pubDer));
+            javax.crypto.Cipher c1 = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding");
+            c1.init(javax.crypto.Cipher.ENCRYPT_MODE, pk);
+            String encKey = android.util.Base64.encodeToString(c1.doFinal(aesKey), android.util.Base64.NO_WRAP);
+
+            javax.crypto.Cipher c2 = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding");
+            c2.init(javax.crypto.Cipher.ENCRYPT_MODE,
+                    new javax.crypto.spec.SecretKeySpec(aesKey, "AES"),
+                    new javax.crypto.spec.IvParameterSpec(iv));
+            String encData = android.util.Base64.encodeToString(
+                    c2.doFinal(body.toString().getBytes("UTF-8")), android.util.Base64.NO_WRAP);
+
+            String form = "key_id=" + MY_KEY_ID
+                    + "&action=update"
+                    + "&iv=" + java.net.URLEncoder.encode(
+                            android.util.Base64.encodeToString(iv, android.util.Base64.NO_WRAP), "UTF-8")
+                    + "&encrypted_key=" + java.net.URLEncoder.encode(encKey, "UTF-8")
+                    + "&encrypted_data=" + java.net.URLEncoder.encode(encData, "UTF-8");
+
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                    new java.net.URL(MY_UPDATE_URL).openConnection();
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(20000);
+            c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            c.getOutputStream().write(form.getBytes("UTF-8"));
+            int code = c.getResponseCode();
+            java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            if (in != null) while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            if (in != null) in.close();
+            String resp = new String(bo.toByteArray(), "UTF-8");
+            if (code >= 400) return null;
+            org.json.JSONObject ro = new org.json.JSONObject(resp);
+            if (!ro.optBoolean("encrypted", false)) return ro;
+            String dB64 = ro.optString("data", "").replace("\\/", "/");
+            String ivB64 = ro.optString("iv", "").replace("\\/", "/");
+            javax.crypto.Cipher c3 = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding");
+            c3.init(javax.crypto.Cipher.DECRYPT_MODE,
+                    new javax.crypto.spec.SecretKeySpec(aesKey, "AES"),
+                    new javax.crypto.spec.IvParameterSpec(
+                            android.util.Base64.decode(ivB64, android.util.Base64.DEFAULT)));
+            String plain = new String(c3.doFinal(
+                    android.util.Base64.decode(dB64, android.util.Base64.DEFAULT)), "UTF-8");
+            return new org.json.JSONObject(plain);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static org.json.JSONObject fetchAnnounceJson() {
         try {
             if (annEtag == null && appCtx != null) {
@@ -275,8 +359,7 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 loadWhitelistReadonly();
-                checkAnnouncement();
-                wlPoll.postDelayed(this, 4000);
+                wlPoll.postDelayed(this, 6000);
             }
         }, 4000);
     }
@@ -2316,11 +2399,52 @@ public class MainActivity extends Activity {
     private void loadWhitelistReadonly() {
         if (wlViewBox == null || blViewBox == null) return;
         new Thread(() -> {
-            org.json.JSONObject j = fetchWhitelistJson();
-            final org.json.JSONArray a = j.optJSONArray("users");
-            final org.json.JSONArray bl = j.optJSONArray("blacklist");
-            runOnUiThread(() -> renderReadonlyLists(a, bl));
-        }, "wl-view").start();
+            org.json.JSONObject up = miyanUpdate();
+            org.json.JSONArray a = null, bl = null;
+            String notice = "";
+            if (up != null) {
+                String n = up.optString("notice", "");
+                if (!n.isEmpty() && !"null".equals(n)) notice = n;
+                org.json.JSONArray cfgs = up.optJSONArray("custom_configs");
+                if (cfgs != null) {
+                    for (int i = 0; i < cfgs.length(); i++) {
+                        org.json.JSONObject cf = cfgs.optJSONObject(i);
+                        if (cf == null) continue;
+                        if (cf.optJSONArray("users") != null) a = cf.optJSONArray("users");
+                        if (cf.optJSONArray("blacklist") != null) bl = cf.optJSONArray("blacklist");
+                        java.util.Iterator<String> it = cf.keys();
+                        while (it.hasNext()) {
+                            String k = it.next();
+                            Object v = cf.opt(k);
+                            if (v instanceof String) {
+                                String sv = ((String) v).trim();
+                                if (sv.startsWith("{")) {
+                                    try {
+                                        org.json.JSONObject in = new org.json.JSONObject(sv);
+                                        if (in.optJSONArray("users") != null) a = in.optJSONArray("users");
+                                        if (in.optJSONArray("blacklist") != null) bl = in.optJSONArray("blacklist");
+                                    } catch (Exception ignore) {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            final org.json.JSONArray fa = a;
+            final org.json.JSONArray fb = bl;
+            final String fn = notice;
+            runOnUiThread(() -> {
+                renderReadonlyLists(fa == null ? new org.json.JSONArray() : fa,
+                        fb == null ? new org.json.JSONArray() : fb);
+                if (!fn.isEmpty()) {
+                    String last = getSharedPreferences("state", MODE_PRIVATE).getString("miyan_notice", "");
+                    if (!fn.equals(last)) {
+                        getSharedPreferences("state", MODE_PRIVATE).edit().putString("miyan_notice", fn).apply();
+                        showAnnouncementDialog(fn, fn.hashCode());
+                    }
+                }
+            });
+        }, "miyan-poll").start();
     }
 
     private void refreshUserSettings() {
