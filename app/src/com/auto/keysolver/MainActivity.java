@@ -2463,7 +2463,7 @@ public class MainActivity extends Activity {
         "if(liked){clk(liked,'liked it');return;}" +
         "if(O){clk(O,'Open');return;}" +
         "if(G){clk(G,'Get key');return;}" +
-        "},500);" +
+        "},1500);" +
         "})();";
 
     private class JnkieBridge {
@@ -2732,15 +2732,20 @@ public class MainActivity extends Activity {
                 try {
                     if (jnkieHolder == null || jnkieHolder.getChildCount() == 0) return;
                     WebView w = (WebView) jnkieHolder.getChildAt(0);
+                    String u = w.getUrl();
+                    if (u == null || u.startsWith("about:")) {
+                        try { jnkieHolder.postDelayed(this, 1500); } catch (Exception ignore) {}
+                        return;
+                    }
                     w.evaluateJavascript(JNKIE_JS, null);
                     if (tick++ % 4 == 0) {
                         w.evaluateJavascript("(function(){return location.href})()",
                                 value -> appendLog("[jnkie state] " + value));
                     }
                 } catch (Exception ignore) {}
-                try { jnkieHolder.postDelayed(this, 500); } catch (Exception ignore) {}
+                try { jnkieHolder.postDelayed(this, 1500); } catch (Exception ignore) {}
             }
-        }, 500);
+        }, 1500);
     }
 
     private void appendLog(String s) {
