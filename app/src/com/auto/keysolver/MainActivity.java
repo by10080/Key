@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
     private static long ghBlockedUntil = 0;
     private static android.content.Context appCtx = null;
     private static long jnkieChallengeReloadAt = 0;
+    private static long jnkieChallengeSince = 0;
     private WebView jnkieWeb;
     private AlertDialog challengeDlg;
     private static String annEtag = null;
@@ -2466,7 +2467,7 @@ public class MainActivity extends Activity {
         "if(liked){clk(liked,'liked it');return;}" +
         "if(O){clk(O,'Open');return;}" +
         "if(G){clk(G,'Get key');return;}" +
-        "},1500);" +
+        "},1000);" +
         "})();";
 
     private class JnkieBridge {
@@ -2746,7 +2747,7 @@ public class MainActivity extends Activity {
                     } catch (Exception e) {
                         appendLog("[jnkie] 返回异常：" + e);
                     }
-                }, 5000);
+                }, 4000);
             }
 
             @Override
@@ -2781,21 +2782,23 @@ public class MainActivity extends Activity {
                     if (w == null) return;
                     String t = w.getTitle();
                     if (t != null && (t.contains("请稍候") || t.contains("請稍候") || t.contains("Checking your browser"))) {
-                        showChallengeDialog(w);
+                        if (jnkieChallengeSince == 0) jnkieChallengeSince = System.currentTimeMillis();
+                        if (System.currentTimeMillis() - jnkieChallengeSince > 8000) showChallengeDialog(w);
                         if (System.currentTimeMillis() - jnkieChallengeReloadAt > 90000) {
                             jnkieChallengeReloadAt = System.currentTimeMillis();
                             appendLog("[jnkie] CF 挑战页卡住，reload 重试");
                             w.reload();
                         }
-                        try { jnkieHolder.postDelayed(this, 1500); } catch (Exception ignore) {}
+                        try { jnkieHolder.postDelayed(this, 1000); } catch (Exception ignore) {}
                         return;
                     }
+                    jnkieChallengeSince = 0;
                     if (challengeDlg != null && challengeDlg.isShowing()) {
                         try { challengeDlg.dismiss(); } catch (Exception ignore) {}
                     }
                     String u = w.getUrl();
                     if (u == null || u.startsWith("about:")) {
-                        try { jnkieHolder.postDelayed(this, 1500); } catch (Exception ignore) {}
+                        try { jnkieHolder.postDelayed(this, 1000); } catch (Exception ignore) {}
                         return;
                     }
                     w.evaluateJavascript(JNKIE_JS, null);
@@ -2805,9 +2808,9 @@ public class MainActivity extends Activity {
                     }
                     tick++;
                 } catch (Exception ignore) {}
-                try { jnkieHolder.postDelayed(this, 1500); } catch (Exception ignore) {}
+                try { jnkieHolder.postDelayed(this, 1000); } catch (Exception ignore) {}
             }
-        }, 1500);
+        }, 1000);
     }
 
     private void appendLog(String s) {
