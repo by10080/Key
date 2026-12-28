@@ -78,6 +78,9 @@ public class MainActivity extends Activity {
     private static long jnkieChallengeSince = 0;
     private WebView jnkieWeb;
     private AlertDialog challengeDlg;
+    private final android.os.Handler cdHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private int cdLeft = 0;
+    private TextView jnkieCdTv;
     private static String annEtag = null;
     private static org.json.JSONObject annCache = null;
     private boolean annDlgShowing = false;
@@ -560,6 +563,9 @@ public class MainActivity extends Activity {
         jnkieListBox = new LinearLayout(this);
         jnkieListBox.setOrientation(LinearLayout.VERTICAL);
         ov.addView(jnkieListBox);
+        jnkieCdTv = label("", 13, 0xFF4B3FA8);
+        jnkieCdTv.setVisibility(View.GONE);
+        ov.addView(jnkieCdTv);
 
         if (!AUTHOR_BUILD) {
             ov.addView(sectionHeader("白名单用户 / 黑名单用户"));
@@ -2474,6 +2480,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void onKey(final String key) {
             runOnUiThread(() -> {
+                stopJnkieCountdown();
                 appendLog("[jnkie] 已获取卡密：" + key);
                 JnkieList.add(MainActivity.this, key);
                 rebuildJnkieList();
@@ -2693,6 +2700,30 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void startJnkieCountdown(int sec) {
+        cdLeft = sec;
+        cdHandler.removeCallbacksAndMessages(null);
+        if (jnkieCdTv == null) return;
+        jnkieCdTv.setVisibility(View.VISIBLE);
+        jnkieCdTv.setText("正在获取卡密… 剩余 " + cdLeft + " 秒");
+        cdHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (cdLeft > 0) cdLeft--;
+                if (jnkieCdTv != null) {
+                    jnkieCdTv.setText(cdLeft > 0 ? ("正在获取卡密… 剩余 " + cdLeft + " 秒")
+                            : "正在获取卡密… 请稍候");
+                }
+                cdHandler.postDelayed(this, 1000);
+            }
+        }, 1000);
+    }
+
+    private void stopJnkieCountdown() {
+        cdHandler.removeCallbacksAndMessages(null);
+        if (jnkieCdTv != null) jnkieCdTv.setVisibility(View.GONE);
+    }
+
     private void startJnkieFlow() {
         if (jnkieHolder == null) return;
         jnkieHolder.removeAllViews();
@@ -2747,7 +2778,7 @@ public class MainActivity extends Activity {
                     } catch (Exception e) {
                         appendLog("[jnkie] 返回异常：" + e);
                     }
-                }, 4000);
+                }, 2000);
             }
 
             @Override
@@ -2771,6 +2802,7 @@ public class MainActivity extends Activity {
         wv.loadUrl("https://jnkie.com/overview/tikcet");
         jnkieHolder.addView(wv, new FrameLayout.LayoutParams(1, 1));
         jnkieWeb = wv;
+        startJnkieCountdown(30);
         toast("正在后台获取卡密，请稍候…");
         appendLog("[jnkie] 开始后台获取卡密");
         jnkieHolder.postDelayed(new Runnable() {
