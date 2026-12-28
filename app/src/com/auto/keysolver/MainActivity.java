@@ -72,6 +72,10 @@ public class MainActivity extends Activity {
     private LinearLayout loginPanel, navBar;
     private FrameLayout mainWrap;
     private EditText loginEmailEt, loginCodeEt, loginRobloxEt;
+    private static String annEtag = null;
+    private static org.json.JSONObject annCache = null;
+    private boolean annDlgShowing = false;
+    private EditText annEt;
     private TextView wlTitle, blTitle, wlReadTitle;
     private int wlCount = 0, blCount = 0;
     private boolean wlOpen = false, blOpen = false, wlReadOpen = false;
@@ -113,11 +117,125 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ------------------------- 远程公告（announce.json） -------------------------
+
+    private static org.json.JSONObject fetchAnnounceJson() {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                    "https://api.github.com/repos/by10080/Key/contents/announce.json").openConnection();
+            c.setRequestProperty("Accept", "application/vnd.github+json");
+            c.setRequestProperty("User-Agent", "xs-app");
+            if (annEtag != null) c.setRequestProperty("If-None-Match", annEtag);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(20000);
+            int code = c.getResponseCode();
+            if (code == 304 && annCache != null) return annCache;
+            java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            if (in != null) while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            if (in != null) in.close();
+            if (code >= 400) return annCache != null ? annCache : new org.json.JSONObject();
+            String et = c.getHeaderField("ETag");
+            if (et != null) annEtag = et;
+            org.json.JSONObject meta = new org.json.JSONObject(new String(bo.toByteArray(), "UTF-8"));
+            String b64 = meta.optString("content", "").replace("\n", "").replace("\r", "");
+            String raw = new String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), "UTF-8");
+            org.json.JSONObject out = new org.json.JSONObject(raw);
+            annCache = out;
+            return out;
+        } catch (Exception e) {
+            return annCache != null ? annCache : new org.json.JSONObject();
+        }
+    }
+
+    private void checkAnnouncement() {
+        new Thread(() -> {
+            org.json.JSONObject j = fetchAnnounceJson();
+            final String text = j.optString("text", "").trim();
+            final long id = j.optLong("id", 0);
+            if (text.isEmpty()) return;
+            long seen = getSharedPreferences("state", MODE_PRIVATE).getLong("announce_seen", -1);
+            if (seen == id) return;
+            runOnUiThread(() -> showAnnouncementDialog(text, id));
+        }, "ann").start();
+    }
+
+    private void showAnnouncementDialog(final String text, final long id) {
+        if (annDlgShowing || isFinishing()) return;
+        annDlgShowing = true;
+        new AlertDialog.Builder(this)
+                .setTitle("公告")
+                .setMessage(text)
+                .setCancelable(false)
+                .setPositiveButton("我知道了", (d, w) -> {
+                    annDlgShowing = false;
+                    getSharedPreferences("state", MODE_PRIVATE).edit().putLong("announce_seen", id).apply();
+                })
+                .show();
+    }
+
+    private void putRepoFile(String path, String jsonText, String message) throws Exception {
+        String content = android.util.Base64.encodeToString(jsonText.getBytes("UTF-8"), android.util.Base64.NO_WRAP);
+        String sha = null;
+        try {
+            String cur = ghGet("https://api.github.com/repos/by10080/Key/contents/" + path);
+            sha = new org.json.JSONObject(cur).optString("sha", null);
+        } catch (Exception ignore) {}
+        org.json.JSONObject put = new org.json.JSONObject();
+        put.put("message", message);
+        put.put("content", content);
+        put.put("branch", "main");
+        if (sha != null && !sha.isEmpty()) put.put("sha", sha);
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                new java.net.URL("https://api.github.com/repos/by10080/Key/contents/" + path).openConnection();
+        c.setRequestMethod("PUT");
+        c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
+        c.setRequestProperty("Accept", "application/vnd.github+json");
+        c.setRequestProperty("Content-Type", "application/json");
+        c.setDoOutput(true);
+        c.getOutputStream().write(put.toString().getBytes("UTF-8"));
+        int code = c.getResponseCode();
+        if (code >= 400) throw new Exception("GitHub HTTP " + code);
+        annEtag = null;
+    }
+
+    private void publishAnnouncement(final String text) {
+        if (text == null || text.isEmpty()) { toast("公告内容不能为空"); return; }
+        new Thread(() -> {
+            try {
+                org.json.JSONObject body = new org.json.JSONObject();
+                body.put("text", text);
+                body.put("id", System.currentTimeMillis());
+                putRepoFile("announce.json", body.toString(), "发布远程公告");
+                runOnUiThread(() -> toast("公告已发布，普通版会自动弹窗"));
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("发布失败：" + e.getMessage()));
+            }
+        }, "ann-pub").start();
+    }
+
+    private void clearAnnouncement() {
+        new Thread(() -> {
+            try {
+                org.json.JSONObject body = new org.json.JSONObject();
+                body.put("text", "");
+                body.put("id", System.currentTimeMillis());
+                putRepoFile("announce.json", body.toString(), "清空远程公告");
+                runOnUiThread(() -> toast("公告已清空"));
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("清空失败：" + e.getMessage()));
+            }
+        }, "ann-clr").start();
+    }
+
     private void startWhitelistPolling() {
         wlPoll.postDelayed(new Runnable() {
             @Override
             public void run() {
                 loadWhitelistReadonly();
+                checkAnnouncement();
                 wlPoll.postDelayed(this, 4000);
             }
         }, 4000);
@@ -410,6 +528,23 @@ public class MainActivity extends Activity {
         admTitle.setTypeface(Typeface.DEFAULT_BOLD);
         adm.addView(admTitle);
         adm.addView(label("查看卡密创建时间 / 使用人 / 删除卡密", 12, 0xFF7A7488));
+        if (AUTHOR_BUILD) {
+            TextView annTitle = label("远程公告（普通版打开会自动弹窗显示）", 14, 0xFF5B5B66);
+            LinearLayout.LayoutParams anlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            anlp.topMargin = dp(16);
+            adm.addView(annTitle, anlp);
+            annEt = new EditText(this);
+            annEt.setHint("输入公告内容…");
+            annEt.setMinLines(2);
+            adm.addView(annEt);
+            Button annPub = cardButton("发布公告", 0xFF4B3FA8, 0xFFFFFFFF);
+            annPub.setOnClickListener(v -> publishAnnouncement(annEt.getText().toString().trim()));
+            adm.addView(annPub);
+            Button annClr = cardButton("清空公告", 0xFFF1EDFF, 0xFF4B3FA8);
+            annClr.setOnClickListener(v -> clearAnnouncement());
+            adm.addView(annClr);
+        }
         wlTitle = label("白名单用户（0）▼ 点此展开", 14, 0xFF5B5B66);
         wlTitle.setOnClickListener(v -> {
             wlOpen = !wlOpen;
