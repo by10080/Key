@@ -64,6 +64,18 @@ public final class JnkieList {
         save(ctx, l);
     }
 
+    /** 3 天有效期过了就自动删（按创建时间算） */
+    public static void prune(Context ctx) {
+        long cut = System.currentTimeMillis() - 3L * 24 * 3600 * 1000;
+        List<Item> l = load(ctx);
+        boolean ch = false;
+        java.util.Iterator<Item> it = l.iterator();
+        while (it.hasNext()) {
+            if (it.next().time < cut) { it.remove(); ch = true; }
+        }
+        if (ch) save(ctx, l);
+    }
+
     public static void removeAt(Context ctx, int idx) {
         List<Item> l = load(ctx);
         if (idx >= 0 && idx < l.size()) {
