@@ -583,8 +583,11 @@ public class MainActivity extends Activity {
         if (userListBox == null) return;
         userListBox.removeAllViews();
         java.util.List<HwidList.Item> list = HwidList.load(this);
+        Button addMore = cardButton("＋ 添加 HWID（多用户）", 0xFFF1EDFF, 0xFF4B3FA8);
+        addMore.setOnClickListener(v -> showAddUserDialog());
+        userListBox.addView(addMore);
         if (list.isEmpty()) {
-            TextView tv = label("还没有用户，去配置里点「添加用户 HWID（多用户）」", 12, 0xFF8A8496);
+            TextView tv = label("点上面「＋ 添加 HWID」，填 64 位 HWID 后自动获取卡密", 12, 0xFF8A8496);
             userListBox.addView(tv);
             return;
         }
@@ -599,6 +602,7 @@ public class MainActivity extends Activity {
             TextView head = label("#" + (i + 1) + "   " + (on ? "● Active" : "● 未续期")
                     + "   " + HwidList.shortHwid(it.hwid), 13, on ? 0xFF2E7D32 : 0xFFB3261E);
             card.addView(head);
+            card.setOnClickListener(v -> copyText(it.key));
 
             TextView keyTv = label(it.key.isEmpty() ? "（未取得卡密）" : it.key, 13, 0xFF141318);
             keyTv.setTypeface(Typeface.MONOSPACE);
@@ -634,8 +638,11 @@ public class MainActivity extends Activity {
         if (jnkieListBox == null) return;
         jnkieListBox.removeAllViews();
         java.util.List<JnkieList.Item> list = JnkieList.load(this);
+        Button getNew = cardButton("＋ 获取新卡密（JNKIE 自动）", 0xFFF1EDFF, 0xFF4B3FA8);
+        getNew.setOnClickListener(v -> openJnkieDialog());
+        jnkieListBox.addView(getNew);
         if (list.isEmpty()) {
-            TextView tv = label("还没有记录，去配置里点「重型钓鱼卡密（JNKIE 自动获取）」", 12, 0xFF8A8496);
+            TextView tv = label("点上面「＋ 获取新卡密」自动跑完流程，卡密会显示在这里", 12, 0xFF8A8496);
             jnkieListBox.addView(tv);
             return;
         }
@@ -646,6 +653,7 @@ public class MainActivity extends Activity {
 
             TextView head = label("重型钓鱼   ● Active", 13, 0xFF2E7D32);
             card.addView(head);
+            card.setOnClickListener(v -> copyText(it.key));
 
             TextView keyTv = label(it.key, 13, 0xFF141318);
             keyTv.setTypeface(Typeface.MONOSPACE);
@@ -725,7 +733,7 @@ public class MainActivity extends Activity {
         "window.__jnkTimer=setInterval(function(){" +
         "var bs=document.querySelectorAll('button');" +
         "for(var i=0;i<bs.length;i++){var b=bs[i];var tx=(b.textContent||'').trim();if(b.disabled)continue;" +
-        "if((tx==='Open'||tx.indexOf('Get key')>=0||tx.indexOf('liked it')>=0)&&!b.__jnkClicked){b.__jnkClicked=true;try{if(window.AndroidJnkie)AndroidJnkie.log('click '+tx);b.click();}catch(e){}}}" +
+        "if((tx==='Open'||tx.indexOf('Get key')>=0||tx.indexOf('liked it')>=0||tx==='Try again')&&!b.__jnkClicked){b.__jnkClicked=true;try{if(window.AndroidJnkie)AndroidJnkie.log('click '+tx);b.click();}catch(e){}}}" +
         "},1500);" +
         "})();";
 
@@ -766,9 +774,20 @@ public class MainActivity extends Activity {
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                if (url != null && url.startsWith("https://jnkie.com")) return false;
-                appendLog("[jnkie] 已拦截跳转：" + url);
+                if (url == null) return true;
+                if (url.startsWith("http://") || url.startsWith("https://")) return false;
+                appendLog("[jnkie] 拦截协议跳转：" + url);
                 return true;
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                if (url != null && !url.startsWith("https://jnkie.com") && !url.startsWith("about:")) {
+                    appendLog("[jnkie] 跳到外部页，8 秒后自动返回：" + url);
+                    view.postDelayed(() -> {
+                        try { if (view.canGoBack()) view.goBack(); } catch (Exception ignore) {}
+                    }, 8000);
+                }
             }
 
             @Override
