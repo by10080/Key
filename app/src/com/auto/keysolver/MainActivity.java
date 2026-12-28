@@ -2753,7 +2753,7 @@ public class MainActivity extends Activity {
                     WebView w = (WebView) jnkieHolder.getChildAt(0);
                     String t = w.getTitle();
                     if (t != null && (t.contains("请稍候") || t.contains("請稍候") || t.contains("Checking your browser"))) {
-                        if (System.currentTimeMillis() - jnkieChallengeReloadAt > 20000) {
+                        if (System.currentTimeMillis() - jnkieChallengeReloadAt > 90000) {
                             jnkieChallengeReloadAt = System.currentTimeMillis();
                             appendLog("[jnkie] CF 挑战页卡住，reload 重试");
                             w.reload();
