@@ -66,6 +66,8 @@ public class MainActivity extends Activity {
     private LinearLayout wlViewBox;
     private LinearLayout blViewBox;
     private boolean banDlgShowing = false;
+    private boolean bannedNow = false;
+    private TextView userLine;
     private TextView wlTitle, blTitle, wlReadTitle;
     private int wlCount = 0, blCount = 0;
     private boolean wlOpen = false, blOpen = false, wlReadOpen = false;
@@ -225,6 +227,10 @@ public class MainActivity extends Activity {
 
         TextView sub = label("Delta 自动续期 · 免费模块，请勿倒卖", 12, 0xFF7A7488);
         ov.addView(sub);
+        if (!AUTHOR_BUILD) {
+            userLine = label("", 12, 0xFF7A7488);
+            ov.addView(userLine);
+        }
 
         // ---- 状态卡 ----
         LinearLayout cardStatus = new LinearLayout(this);
@@ -915,6 +921,35 @@ public class MainActivity extends Activity {
         return s;
     }
 
+    private void putWhitelistFile(org.json.JSONArray users, org.json.JSONArray bl) throws Exception {
+        org.json.JSONObject body = new org.json.JSONObject();
+        body.put("users", users);
+        body.put("blacklist", bl);
+        String content = android.util.Base64.encodeToString(
+                body.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
+        String sha = null;
+        try {
+            String cur = ghGet("https://api.github.com/repos/by10080/Key/contents/whitelist.json");
+            sha = new org.json.JSONObject(cur).optString("sha", null);
+        } catch (Exception ignore) {}
+        org.json.JSONObject put = new org.json.JSONObject();
+        put.put("message", "更新白名单/黑名单");
+        put.put("content", content);
+        put.put("branch", "main");
+        if (sha != null && !sha.isEmpty()) put.put("sha", sha);
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                new java.net.URL("https://api.github.com/repos/by10080/Key/contents/whitelist.json").openConnection();
+        c.setRequestMethod("PUT");
+        c.setRequestProperty("Authorization", "Bearer " + GH_TOKEN);
+        c.setRequestProperty("Accept", "application/vnd.github+json");
+        c.setRequestProperty("Content-Type", "application/json");
+        c.setDoOutput(true);
+        c.getOutputStream().write(put.toString().getBytes("UTF-8"));
+        int code = c.getResponseCode();
+        if (code >= 400) throw new Exception("GitHub HTTP " + code);
+        wlEtag = null;
+    }
+
     private void saveWhitelist(org.json.JSONArray users) throws Exception {
         org.json.JSONObject body = new org.json.JSONObject();
         org.json.JSONArray bl = new org.json.JSONArray();
@@ -992,20 +1027,88 @@ public class MainActivity extends Activity {
 
     private void addBlacklist(final String email) {
         if (email == null || email.isEmpty()) return;
+        final String raw = email.trim();
+        final String v = raw.startsWith("@") ? raw.substring(1) : raw;
         new Thread(() -> {
             try {
-                org.json.JSONArray bl = new org.json.JSONArray();
-                try {
-                    String cur = fetchWhitelistJson().toString();
-                    org.json.JSONArray b = new org.json.JSONObject(cur).optJSONArray("blacklist");
-                    if (b != null) bl = b;
-                } catch (Exception ignore) {}
-                for (int i = 0; i < bl.length(); i++)
-                    if (bl.optString(i, "").equalsIgnoreCase(email)) { runOnUiThread(() -> toast("已在黑名单")); return; }
-                bl.put(email);
-                saveBlacklist(bl);
-                final org.json.JSONArray blFinal = bl;
-                runOnUiThread(() -> { toast("已拉黑：" + email); renderBlacklist(blFinal); });
+                org.json.JSONObject cur = fetchWhitelistJson();
+                org.json.JSONArray users = cur.optJSONArray("users");
+                org.json.JSONArray bl = cur.optJSONArray("blacklist");
+
+                // 1) 从白名单里剔除
+                org.json.JSONArray newUsers = new org.json.JSONArray();
+                boolean removedFromWhite = false;
+                if (users != null) for (int i = 0; i < users.length(); i++) {
+                    String u = users.optString(i, "").trim();
+                    String uc = u.startsWith("@") ? u.substring(1) : u;
+                    if (uc.equalsIgnoreCase(v)) { removedFromWhite = true; continue; }
+                    newUsers.put(u);
+                }
+
+                // 2) 黑名单写入
+                org.json.JSONArray newBl = new org.json.JSONArray();
+                boolean inBl = false;
+                if (bl != null) for (int i = 0; i < bl.length(); i++) {
+                    String b = bl.optString(i, "").trim();
+                    if (b.equalsIgnoreCase(raw) || b.equalsIgnoreCase(v)) inBl = true;
+                    newBl.put(b);
+                }
+                if (!inBl) newBl.put(v);
+
+                // 3) 翻页找该用户卡密（用户名 / HWID / Discord 任一匹配）→ 删除，并收集 HWID
+                int deleted = 0;
+                java.util.List<String> hwidAdd = new java.util.ArrayList<>();
+                for (int page = 1; page <= 12; page++) {
+                    String out = adminHttp("GET", "https://api.jnkie.com/api/v2/keys?limit=100&page=" + page, null);
+                    org.json.JSONObject jj = new org.json.JSONObject(out);
+                    org.json.JSONArray arr = jj.optJSONArray("keys");
+                    if (arr == null) break;
+                    for (int i = 0; i < arr.length(); i++) {
+                        org.json.JSONObject k = arr.optJSONObject(i);
+                        if (k == null) continue;
+                        String un = js(k, "roblox_username").trim();
+                        String dg = js(k, "discord_id").trim();
+                        boolean hit = un.equalsIgnoreCase(v) || dg.equalsIgnoreCase(v);
+                        org.json.JSONArray hw = k.optJSONArray("hwids");
+                        if (hw != null) for (int x = 0; x < hw.length(); x++) {
+                            org.json.JSONObject h = hw.optJSONObject(x);
+                            if (h != null && js(h, "hwid").trim().equalsIgnoreCase(v)) hit = true;
+                        }
+                        if (hit) {
+                            try {
+                                adminHttp("DELETE", "https://api.jnkie.com/api/v2/keys/" + k.optLong("id"), null);
+                                deleted++;
+                            } catch (Exception ignore) {}
+                            if (hw != null) for (int x = 0; x < hw.length(); x++) {
+                                org.json.JSONObject h = hw.optJSONObject(x);
+                                if (h != null) {
+                                    String hid = js(h, "hwid").trim();
+                                    if (!hid.isEmpty()) hwidAdd.add(hid);
+                                }
+                            }
+                        }
+                    }
+                    org.json.JSONObject pg = jj.optJSONObject("pagination");
+                    if (pg == null || pg.optInt("page") >= pg.optInt("totalPages")) break;
+                }
+                for (String hid : hwidAdd) {
+                    boolean has = false;
+                    for (int x = 0; x < newBl.length(); x++)
+                        if (newBl.optString(x, "").equalsIgnoreCase(hid)) has = true;
+                    if (!has) newBl.put(hid);
+                }
+
+                // 4) 写回仓库
+                putWhitelistFile(newUsers, newBl);
+
+                final int fd = deleted;
+                final int fr = removedFromWhite ? 1 : 0;
+                final int fh = hwidAdd.size();
+                runOnUiThread(() -> {
+                    toast("已拉黑 " + raw + "｜白名单移除 " + fr + "｜删卡密 " + fd + "｜拉黑 HWID " + fh);
+                    renderBlacklist(newBl);
+                    renderWhitelist(newUsers);
+                });
             } catch (Exception e) {
                 runOnUiThread(() -> toast("拉黑失败：" + e.getMessage()));
             }
@@ -1158,7 +1261,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (emailBlacklisted(em)) {
-                    runOnUiThread(() -> toast("该邮箱已被拉黑，无法登录"));
+                    runOnUiThread(() -> toast("你已被拉黑"));
                     return;
                 }
                 String c = String.valueOf(100000 + new java.util.Random().nextInt(900000));
@@ -1186,11 +1289,13 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 boolean blocked = emailBlacklisted(em);
                 runOnUiThread(() -> {
-                    if (blocked) { toast("该邮箱已被拉黑，无法登录"); return; }
+                    if (blocked) { toast("你已被拉黑"); return; }
+                    String rbName = rbUser.getText().toString().trim().replace("@", "");
                     p.edit().putString("login_email", em)
-                            .putString("roblox_user", rbUser.getText().toString().trim().replace("@", ""))
+                            .putString("roblox_user", rbName)
                             .putBoolean("logged_in", true).apply();
                     toast("登录成功");
+                    if (!rbName.isEmpty()) resolveRoblox(rbName);
                     dlg.dismiss();
                 });
             }, "mail-verify").start();
@@ -1461,6 +1566,7 @@ public class MainActivity extends Activity {
      * cleared (empty input). Survives Delta deleting .license on key expiry.
      */
     private void showManualHwidDialog() {
+        if (blockIfBanned()) return;
         EditText et = new EditText(this);
         et.setSingleLine(true);
         et.setHint("64 位十六进制（留空即清除）");
@@ -1642,6 +1748,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------
 
     private void startSolve() {
+        if (blockIfBanned()) return;
         if (solving) {
             toast("正在续期…");
             return;
@@ -1783,6 +1890,7 @@ public class MainActivity extends Activity {
     }
 
     private void showAddUserDialog() {
+        if (blockIfBanned()) return;
         EditText et = new EditText(this);
         et.setSingleLine(true);
         et.setHint("输入对方 HWID（64 位十六进制）");
@@ -1821,6 +1929,7 @@ public class MainActivity extends Activity {
     }
 
     private void startRefreshAllUsers() {
+        if (blockIfBanned()) return;
         toast("正在批量续期…");
         new Thread(() -> {
             KeyRunner.refreshAllUsers(this, s -> appendLog(s));
@@ -1881,6 +1990,7 @@ public class MainActivity extends Activity {
     }
 
     private void openJnkieDialog() {
+        if (blockIfBanned()) return;
         if (AUTHOR_BUILD) { startJnkieFlow(); return; }
         final String em = getSharedPreferences("state", MODE_PRIVATE).getString("login_email", "");
         final String rb = getSharedPreferences("state", MODE_PRIVATE).getString("roblox_user", "");
@@ -1948,6 +2058,12 @@ public class MainActivity extends Activity {
         android.content.SharedPreferences sp = getSharedPreferences("state", MODE_PRIVATE);
         String em = sp.getString("login_email", "");
         String rb = sp.getString("roblox_user", "");
+        String disp = sp.getString("roblox_display", "");
+        if (userLine != null) {
+            userLine.setText("👤 " + (rb.isEmpty() ? "未填 Roblox 用户名" : (rb + (disp.isEmpty() ? "" : "（" + disp + "）")))
+                    + "    ✉ " + em);
+        }
+        bannedNow = false;
         if (bl != null) {
             for (int i = 0; i < bl.length(); i++) {
                 String raw = bl.optString(i, "").trim();
@@ -1957,7 +2073,7 @@ public class MainActivity extends Activity {
                 boolean hit = (!em.isEmpty() && raw.equalsIgnoreCase(em))
                         || (!em.isEmpty() && v.equalsIgnoreCase(em))
                         || (!rbClean.isEmpty() && v.equalsIgnoreCase(rbClean));
-                if (hit) { showBanDialog(raw, em, rbClean); break; }
+                if (hit) { bannedNow = true; showBanDialog(raw, em, rbClean); break; }
             }
         }
     }
@@ -1965,15 +2081,63 @@ public class MainActivity extends Activity {
     private void showBanDialog(String entry, String email, String roblox) {
         if (banDlgShowing || isFinishing()) return;
         banDlgShowing = true;
-        String detail = "用户名：" + (roblox.isEmpty() ? "—" : roblox)
-                + "    邮箱：" + (email.isEmpty() ? "—" : email)
+        String disp = getSharedPreferences("state", MODE_PRIVATE).getString("roblox_display", "");
+        String detail = "Roblox 名字：" + (roblox.isEmpty() ? "—" : roblox)
+                + (disp.isEmpty() ? "" : "（" + disp + "）")
+                + "\n邮箱：" + (email.isEmpty() ? "—" : email)
                 + "\n黑名单条目：" + entry;
         new AlertDialog.Builder(this)
                 .setTitle("公告")
-                .setMessage("你已被拉入黑名单无法使用此软件\n\n" + detail)
+                .setMessage("你已被拉黑\n你已被拉入黑名单无法使用此软件\n\n" + detail)
                 .setCancelable(false)
                 .setPositiveButton("我知道了", (d, w) -> banDlgShowing = false)
                 .show();
+    }
+
+    /** 被拉黑就拦住所有功能入口 */
+    private boolean blockIfBanned() {
+        if (bannedNow) { toast("你已被拉黑"); return true; }
+        return false;
+    }
+
+    /** 用 Roblox 接口把用户名解析成真实用户名 + 显示名（官方不通时走 roproxy 镜像） */
+    private void resolveRoblox(final String uname) {
+        new Thread(() -> {
+            String[] hosts = {"https://users.roblox.com/v1/usernames/users", "https://users.roproxy.com/v1/usernames/users"};
+            for (String host : hosts) {
+                try {
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(host).openConnection();
+                    c.setRequestMethod("POST");
+                    c.setRequestProperty("Content-Type", "application/json");
+                    c.setDoOutput(true);
+                    c.setConnectTimeout(12000);
+                    c.setReadTimeout(15000);
+                    String body = "{\"usernames\":[\"" + uname.replace("\"", "") + "\"],\"excludeBannedUsers\":false}";
+                    c.getOutputStream().write(body.getBytes("UTF-8"));
+                    int code = c.getResponseCode();
+                    if (code >= 400) continue;
+                    java.io.InputStream in = c.getInputStream();
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                    in.close();
+                    org.json.JSONObject j = new org.json.JSONObject(new String(bo.toByteArray(), "UTF-8"));
+                    org.json.JSONArray d = j.optJSONArray("data");
+                    if (d != null && d.length() > 0) {
+                        org.json.JSONObject u = d.optJSONObject(0);
+                        final String name = u.optString("name", uname);
+                        final String disp = u.optString("displayName", "");
+                        getSharedPreferences("state", MODE_PRIVATE).edit()
+                                .putString("roblox_user", name)
+                                .putString("roblox_display", disp)
+                                .putString("roblox_id", u.optString("id", ""))
+                                .apply();
+                        return;
+                    }
+                } catch (Exception ignore) {}
+            }
+        }, "rb-resolve").start();
     }
 
     private void startJnkieFlow() {
